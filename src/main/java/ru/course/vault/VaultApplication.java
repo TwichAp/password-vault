@@ -63,7 +63,6 @@ public final class VaultApplication extends Application {
     /** Закрывает активную сессию и освобождает блокировку каталога. */
     @Override
     public void stop() {
-        endSession();
         if (store != null) {
             try {
                 store.close();
@@ -140,7 +139,7 @@ public final class VaultApplication extends Application {
             }
         }
         char[] password = takePassword(field);
-        run(form, stage, registration ? "Регистрация" : "Вход", () -> {
+        run(form, registration ? "Регистрация" : "Вход", () -> {
             try {
                 return registration ? store.register(login, password) : store.signIn(login, password);
             } finally {
@@ -162,17 +161,10 @@ public final class VaultApplication extends Application {
     void signOut() {
         if (busy) return;
         String login = session.login;
-        endSession();
+        session.close();
+        session = null;
         LOG.info("Выход из аккаунта");
         showAuth(false, login);
-    }
-
-    /** Освобождает данные сессии, если пользователь вошёл в аккаунт. */
-    private void endSession() {
-        if (session != null) {
-            session.close();
-            session = null;
-        }
     }
 
     /** Подбирает размер окна по форме входа или таблице записей. */
@@ -186,11 +178,12 @@ public final class VaultApplication extends Application {
         stage.sizeToScene();
     }
 
-    /** Выполняет одну операцию хранилища и возвращает результат в поток JavaFX. */
-    <T> void run(Node region, Window owner, String operation, Callable<T> work, Consumer<T> success) {
-        busy = true;
-        region.setDisable(true);
-        owner.getScene().setCursor(Cursor.WAIT);
+    /**
+     * На время работы с хранилищем блокирует только ту форму, откуда пришёл запрос.
+     * Обработчик успешного завершения вызывается в потоке JavaFX.
+     */
+    <T> void run(Node region, String operation, Callable<T> work, Consumer<T> success) {
+        setBusy(region, true);
         Task<T> task = new Task<>() {
             /** Выполняет операцию вне потока интерфейса. */
             @Override
@@ -199,24 +192,24 @@ public final class VaultApplication extends Application {
             }
         };
         task.setOnSucceeded(event -> {
-            finish(region, owner);
+            setBusy(region, false);
             LOG.info("Операция завершена: {}", operation);
             success.accept(task.getValue());
         });
         task.setOnFailed(event -> {
-            finish(region, owner);
+            setBusy(region, false);
             Throwable failure = task.getException();
             LOG.warn("Операция отклонена: {} ({})", operation, failure.getClass().getSimpleName());
-            showMessage(owner, Alert.AlertType.ERROR, operation, friendlyMessage(failure));
+            showMessage(region.getScene().getWindow(), Alert.AlertType.ERROR, operation, friendlyMessage(failure));
         });
         Thread.ofVirtual().name("vault-operation").start(task);
     }
 
-    /** Восстанавливает доступность формы после завершения фоновой операции. */
-    private void finish(Node region, Window owner) {
-        busy = false;
-        region.setDisable(false);
-        owner.getScene().setCursor(Cursor.DEFAULT);
+    /** Пока операция не завершилась, форму нельзя отправить повторно или закрыть. */
+    private void setBusy(Node region, boolean busy) {
+        this.busy = busy;
+        region.setDisable(busy);
+        region.getScene().setCursor(busy ? Cursor.WAIT : Cursor.DEFAULT);
     }
 
     /** Возвращает состояние фоновой операции для обработчиков закрытия окон. */

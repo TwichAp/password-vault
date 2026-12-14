@@ -71,11 +71,9 @@ final class VaultView {
 
     /** Размещает название списка и кнопку выхода в верхней строке. */
     private HBox header() {
-        Region spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
         Button signOut = new Button("Выйти из аккаунта");
         signOut.setOnAction(event -> app.signOut());
-        HBox header = new HBox(12, VaultApplication.heading("Мои записи"), spacer, signOut);
+        HBox header = new HBox(12, VaultApplication.heading("Мои записи"), spacer(), signOut);
         header.getStyleClass().add("list-header");
         header.setAlignment(Pos.CENTER_LEFT);
         return header;
@@ -90,14 +88,19 @@ final class VaultView {
         Button open = selectedAction("Открыть", dialogs::showValues);
         Button edit = selectedAction("Изменить", this::edit);
         Button remove = selectedAction("Удалить", this::remove);
-        Region spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
         search.setPrefWidth(210);
         search.setMinWidth(140);
-        HBox tools = new HBox(6, add, open, edit, remove, spacer, search);
+        HBox tools = new HBox(6, add, open, edit, remove, spacer(), search);
         tools.getStyleClass().add("list-tools");
         tools.setAlignment(Pos.CENTER_LEFT);
         return tools;
+    }
+
+    /** Отодвигает поиск или кнопку выхода к правому краю окна. */
+    private static Region spacer() {
+        Region space = new Region();
+        HBox.setHgrow(space, Priority.ALWAYS);
+        return space;
     }
 
     /** Создаёт колонку, отображающую свойство записи в исходном порядке. */
@@ -136,7 +139,7 @@ final class VaultView {
     private void remove(Entry entry) {
         if (!confirmRemoval(entry)) return;
         int index = session.entries().indexOf(entry);
-        app.run(root, stage, "Удаление записи", () -> {
+        app.run(root, "Удаление записи", () -> {
             store.remove(session, index);
             return null;
         }, ignored -> refresh(null));
@@ -159,7 +162,7 @@ final class VaultView {
         int total = session.entries().size();
         count.setText(search.getText().isBlank() ? "Записей: " + total
                 : "Найдено: " + table.getItems().size() + " из " + total);
-        emptyMessage.setText(session.entries().isEmpty() ? "Пока нет записей. Нажмите «Добавить»."
+        emptyMessage.setText(total == 0 ? "Пока нет записей. Нажмите «Добавить»."
                 : "Записей с таким названием нет.");
         table.getSelectionModel().clearSelection();
         if (preferred != null) {

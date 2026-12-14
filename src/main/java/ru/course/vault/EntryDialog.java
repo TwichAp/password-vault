@@ -82,8 +82,7 @@ final class EntryDialog {
         char[] passwordText = password.input.getText().toCharArray();
         Mode loginMode = login.mode.getValue();
         Mode passwordMode = password.mode.getValue();
-        DialogPane pane = dialog.getDialogPane();
-        app.run(pane, pane.getScene().getWindow(), "Сохранение записи", () -> {
+        app.run(dialog.getDialogPane(), "Сохранение записи", () -> {
             try {
                 return store.upsert(session, index, title, loginMode, loginText, passwordMode, passwordText);
             } finally {
@@ -101,6 +100,7 @@ final class EntryDialog {
         VBox content = body();
         Dialog<ButtonType> dialog = dialog(entry.title(), content);
         DialogPane pane = dialog.getDialogPane();
+        pane.getButtonTypes().add(VaultApplication.CLOSE);
         content.getChildren().setAll(valueViewer(pane, "Логин", entry.login()),
                 valueViewer(pane, "Пароль", entry.password()));
         dialog.showAndWait();
@@ -127,8 +127,7 @@ final class EntryDialog {
                 reveal(pane, value, visible, toggle);
             }
         });
-        HBox.setHgrow(visible, Priority.ALWAYS);
-        return new HBox(8, visible, toggle);
+        return fieldRow(visible, toggle);
     }
 
     /** Раскрывает значение и сообщает об ошибке чтения, если она возникла. */
@@ -152,14 +151,13 @@ final class EntryDialog {
         input.textProperty().addListener((source, previous, current) -> result.setText(""));
         verify.disableProperty().bind(input.textProperty().isEmpty());
         verify.setOnAction(event -> verify(pane, value, input, result));
-        HBox.setHgrow(input, Priority.ALWAYS);
-        return new VBox(4, new HBox(8, input, verify), result);
+        return new VBox(4, fieldRow(input, verify), result);
     }
 
     /** Сравнивает хеш введённого значения с сохранённым. */
     private void verify(DialogPane pane, StoredValue value, PasswordField input, Label result) {
         char[] candidate = VaultApplication.takePassword(input);
-        app.run(pane, pane.getScene().getWindow(), "Проверка хеша", () -> {
+        app.run(pane, "Проверка хеша", () -> {
             try {
                 return candidate.length <= VaultStore.PASSWORD_LIMIT && value.matches(candidate);
             } finally {
@@ -178,10 +176,15 @@ final class EntryDialog {
         });
         DialogPane pane = dialog.getDialogPane();
         pane.setContent(content);
-        pane.getButtonTypes().add(VaultApplication.CLOSE);
         pane.getStylesheets().add(VaultApplication.stylesheet());
         pane.setPrefWidth(520);
         return dialog;
+    }
+
+    /** Поле занимает всё место, которое осталось рядом с кнопкой или списком режимов. */
+    private static HBox fieldRow(TextField field, Node control) {
+        HBox.setHgrow(field, Priority.ALWAYS);
+        return new HBox(8, field, control);
     }
 
     /** Задаёт поля и интервалы для содержимого диалога. */
@@ -217,8 +220,7 @@ final class EntryDialog {
 
         /** Возвращает строку редактора с подписью поля. */
         private VBox form() {
-            HBox.setHgrow(input, Priority.ALWAYS);
-            return new VBox(6, new Label(label), new HBox(8, input, mode));
+            return new VBox(6, new Label(label), fieldRow(input, mode));
         }
     }
 }
