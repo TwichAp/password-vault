@@ -16,7 +16,7 @@ class StoredValueTest {
 
     @ParameterizedTest
     @EnumSource(value = Mode.class, names = {"PLAIN", "BASE64", "FEISTEL"})
-    void reversibleModesPreserveUnicode(Mode mode) throws GeneralSecurityException {
+    void preservesUnicodeAndSpaces(Mode mode) throws GeneralSecurityException {
         String text = "Логин с пробелами 🔐  ";
         StoredValue stored = StoredValue.create(mode, text.toCharArray(), key);
         assertEquals(text, stored.reveal(key));
@@ -24,7 +24,7 @@ class StoredValueTest {
 
     @ParameterizedTest
     @EnumSource(value = Mode.class, names = {"MD5", "SALTED"})
-    void hashModesVerifyButCannotReveal(Mode mode) throws GeneralSecurityException {
+    void verifiesHashWithoutRevealingText(Mode mode) throws GeneralSecurityException {
         StoredValue stored = StoredValue.create(mode, "секрет🔐".toCharArray(), key);
         assertTrue(stored.matches("секрет🔐".toCharArray()));
         assertFalse(stored.matches("другой".toCharArray()));
@@ -41,7 +41,7 @@ class StoredValueTest {
     }
 
     @Test
-    void saltAndFeistelIvAreRandom() throws GeneralSecurityException {
+    void usesFreshSaltOrIv() throws GeneralSecurityException {
         for (Mode mode : new Mode[]{Mode.SALTED, Mode.FEISTEL}) {
             char[] text = "одно значение".toCharArray();
             var first = StoredValue.create(mode, text, key);
@@ -51,12 +51,16 @@ class StoredValueTest {
     }
 
     @Test
-    void feistelHandlesBlockBoundariesAndRejectsShortCiphertext() throws GeneralSecurityException {
+    void feistelRoundTripsAcrossBlockSizes() throws GeneralSecurityException {
         for (int length : new int[]{0, 1, 15, 16, 17, 32, 63, 3072}) {
             byte[] plaintext = Crypto.random(length);
             byte[] ciphertext = Feistel.encrypt(plaintext, key);
             assertArrayEquals(plaintext, Feistel.decrypt(ciphertext, key));
         }
+    }
+
+    @Test
+    void feistelRejectsIvWithoutData() {
         assertThrows(GeneralSecurityException.class, () -> Feistel.decrypt(new byte[16], key));
     }
 }

@@ -14,14 +14,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class EntryCodecTest {
     @Test
-    void emptyListTakesExactlyFourBytes() throws IOException {
+    void rejectsTrailingBytesAfterEmptyList() throws IOException {
         assertTrue(EntryCodec.readEntries(new byte[Integer.BYTES]).isEmpty());
         assertThrows(VaultException.class, () -> EntryCodec.readEntries(new byte[Integer.BYTES + 1]));
     }
 
     @Test
-    void rejectsTooManyEntriesBeforeReadingFields() {
-        byte[] input = ByteBuffer.allocate(4).putInt(VaultStore.ENTRY_LIMIT + 1).array();
+    void rejectsTooManyEntries() {
+        byte[] input = ByteBuffer.allocate(Integer.BYTES).putInt(VaultStore.ENTRY_LIMIT + 1).array();
         assertThrows(VaultException.class, () -> EntryCodec.readEntries(input));
     }
 
@@ -30,7 +30,7 @@ class EntryCodecTest {
             "FEISTEL,16", "FEISTEL,33", "BASE64,3", "MD5,15",
             "SALTED,47", "UNKNOWN,4", "PLAIN,0"
     })
-    void rejectsInvalidPasswordAfterReadingLogin(String mode, int length) throws IOException {
+    void rejectsMalformedPassword(String mode, int length) throws IOException {
         byte[] input = entryWithPassword(mode, length, new byte[length]);
         assertThrows(VaultException.class, () -> EntryCodec.readEntries(input));
     }

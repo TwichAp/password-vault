@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.GeneralSecurityException;
 import java.util.HexFormat;
 import java.util.List;
 
@@ -19,7 +20,7 @@ class VaultStoreTest {
     @TempDir Path directory;
 
     @Test
-    void opensVersionOneVaultWithAllFieldModes() throws Exception {
+    void opensVersionOneVault() throws Exception {
         String name = HexFormat.of().formatHex(Crypto.digest("SHA-256", "compat".getBytes(StandardCharsets.UTF_8)));
         try (var fixture = getClass().getResourceAsStream("/version-1.vault")) {
             assertNotNull(fixture);
@@ -44,9 +45,9 @@ class VaultStoreTest {
     }
 
     @Test
-    void searchMatchesOnlyTitlesAndPreservesTheirOrder() throws Exception {
+    void searchOnlyMatchesTitles() throws Exception {
         try (var store = new VaultStore(directory);
-             var session = store.register(ACCOUNT, ACCOUNT_PASSWORD.toCharArray())) {
+             var session = registerDemo(store)) {
             for (String title : List.of("Рабочая почта", "Форум", "Личная почта")) {
                 store.upsert(session, -1, title, Mode.PLAIN, "username".toCharArray(),
                         Mode.PLAIN, "secret".toCharArray());
@@ -60,9 +61,9 @@ class VaultStoreTest {
     }
 
     @Test
-    void lockedSessionRejectsRevealAndChanges() throws Exception {
+    void closedSessionBlocksAccess() throws Exception {
         try (var store = new VaultStore(directory);
-             var session = store.register(ACCOUNT, ACCOUNT_PASSWORD.toCharArray())) {
+             var session = registerDemo(store)) {
             store.upsert(session, -1, "Сайт", Mode.PLAIN, "user".toCharArray(), Mode.PLAIN, "pw".toCharArray());
             StoredValue field = session.entries().getFirst().password();
             session.close();
@@ -73,9 +74,9 @@ class VaultStoreTest {
     }
 
     @Test
-    void validationFailurePreservesThePreviousFileAndEntry() throws Exception {
+    void invalidEditKeepsOriginalEntry() throws Exception {
         try (var store = new VaultStore(directory);
-             var session = store.register(ACCOUNT, ACCOUNT_PASSWORD.toCharArray())) {
+             var session = registerDemo(store)) {
             store.upsert(session, -1, "Сайт", Mode.PLAIN, "user".toCharArray(), Mode.BASE64, "pw".toCharArray());
             byte[] before = Files.readAllBytes(vaultFile());
             var error = assertThrows(VaultException.class, () -> store.upsert(session, 0, "Правка",
@@ -87,9 +88,9 @@ class VaultStoreTest {
     }
 
     @Test
-    void registrationAndEntriesSurviveRestart() throws Exception {
+    void entriesSurviveRestart() throws Exception {
         try (var store = new VaultStore(directory);
-             var session = store.register(ACCOUNT, ACCOUNT_PASSWORD.toCharArray())) {
+             var session = registerDemo(store)) {
             store.upsert(session, -1, "Тестовый портал", Mode.PLAIN, "visible-user".toCharArray(),
                     Mode.FEISTEL, "пример🔐".toCharArray());
             store.upsert(session, -1, "Почта", Mode.BASE64, "mail".toCharArray(),
@@ -114,9 +115,9 @@ class VaultStoreTest {
     }
 
     @Test
-    void authenticationAndRegistrationRejectInvalidInput() throws Exception {
+    void rejectsInvalidCredentials() throws Exception {
         try (var store = new VaultStore(directory);
-             var session = store.register(ACCOUNT, ACCOUNT_PASSWORD.toCharArray())) {
+             var session = registerDemo(store)) {
             assertThrows(IOException.class, () -> store.register(" DEMO ", ACCOUNT_PASSWORD.toCharArray()));
             assertThrows(IOException.class, () -> store.register("ok-account", "short".toCharArray()));
             assertThrows(IOException.class, () -> store.register("ab", ACCOUNT_PASSWORD.toCharArray()));
@@ -128,23 +129,23 @@ class VaultStoreTest {
     @Test
     void accountsHaveSeparateVaults() throws Exception {
         try (var store = new VaultStore(directory)) {
-            try (var first = store.register(ACCOUNT, ACCOUNT_PASSWORD.toCharArray())) {
+            try (var first = registerDemo(store)) {
                 store.upsert(first, -1, "Запись", Mode.PLAIN, "login".toCharArray(),
                         Mode.PLAIN, "password".toCharArray());
             }
             try (var second = store.register("second-user", ACCOUNT_PASSWORD.toCharArray())) {
                 assertTrue(second.entries().isEmpty());
             }
-            try (var first = store.signIn(ACCOUNT, ACCOUNT_PASSWORD.toCharArray())) {
+            try (var first = signInAsDemo(store)) {
                 assertEquals(1, first.entries().size());
             }
         }
     }
 
     @Test
-    void editingOneFieldClearsOnlyTheReplacedBytes() throws Exception {
+    void passwordChangeWipesOldPassword() throws Exception {
         try (var store = new VaultStore(directory);
-             var session = store.register(ACCOUNT, ACCOUNT_PASSWORD.toCharArray())) {
+             var session = registerDemo(store)) {
             Entry first = store.upsert(session, -1, "Сайт", Mode.BASE64, "login".toCharArray(),
                     Mode.PLAIN, "old".toCharArray());
             Entry edited = store.upsert(session, 0, "Сайт", Mode.BASE64, new char[0],
@@ -158,9 +159,9 @@ class VaultStoreTest {
     }
 
     @Test
-    void editsPreserveUnchangedFieldsAndDeletionPersists() throws Exception {
+    void changingPasswordModeKeepsLogin() throws Exception {
         try (var store = new VaultStore(directory);
-             var session = store.register(ACCOUNT, ACCOUNT_PASSWORD.toCharArray())) {
+             var session = registerDemo(store)) {
             store.upsert(session, -1, "Портал", Mode.BASE64, "demo-user".toCharArray(),
                     Mode.MD5, "old-secret".toCharArray());
             assertThrows(IOException.class, () -> store.upsert(session, 0, "Портал", Mode.PLAIN, new char[0],
@@ -171,34 +172,43 @@ class VaultStoreTest {
             assertEquals("Другой портал", updated.title());
             assertEquals("demo-user", session.reveal(updated.login()));
             assertTrue(updated.password().matches("new-secret".toCharArray()));
+        }
+    }
+
+    @Test
+    void deletedEntryStaysDeletedAfterSignIn() throws Exception {
+        try (var store = new VaultStore(directory);
+             var session = registerDemo(store)) {
+            store.upsert(session, -1, "Портал", Mode.BASE64, "demo-user".toCharArray(),
+                    Mode.MD5, "old-secret".toCharArray());
             store.remove(session, 0);
             assertTrue(session.entries().isEmpty());
         }
         try (var store = new VaultStore(directory);
-             var session = store.signIn(ACCOUNT, ACCOUNT_PASSWORD.toCharArray())) {
+             var session = signInAsDemo(store)) {
             assertTrue(session.entries().isEmpty());
         }
     }
 
     @Test
-    void tamperingAndTruncationRejectUnlock() throws Exception {
+    void rejectsDamagedVault() throws Exception {
         try (var store = new VaultStore(directory);
-             var session = store.register(ACCOUNT, ACCOUNT_PASSWORD.toCharArray())) {
+             var session = registerDemo(store)) {
             Path file = vaultFile();
             byte[] content = Files.readAllBytes(file);
             content[content.length - 1] ^= 1;
             Files.write(file, content);
-            assertThrows(IOException.class, () -> store.signIn(ACCOUNT, ACCOUNT_PASSWORD.toCharArray()));
+            assertThrows(IOException.class, () -> signInAsDemo(store));
             Files.write(file, new byte[5]);
-            assertThrows(IOException.class, () -> store.signIn(ACCOUNT, ACCOUNT_PASSWORD.toCharArray()));
+            assertThrows(IOException.class, () -> signInAsDemo(store));
         }
     }
 
     @Test
-    void onlyLatestSuccessfulLoginCanChangeTheVault() throws Exception {
+    void signingInClosesPreviousSession() throws Exception {
         try (var store = new VaultStore(directory);
-             var first = store.register(ACCOUNT, ACCOUNT_PASSWORD.toCharArray());
-             var current = store.signIn(ACCOUNT, ACCOUNT_PASSWORD.toCharArray())) {
+             var first = registerDemo(store);
+             var current = signInAsDemo(store)) {
             assertThrows(VaultException.class, () -> store.signIn(ACCOUNT, "incorrect".toCharArray()));
             store.upsert(current, -1, "Почта", Mode.PLAIN, "login".toCharArray(),
                     Mode.FEISTEL, "password".toCharArray());
@@ -210,23 +220,23 @@ class VaultStoreTest {
     }
 
     @Test
-    void closingStoreInvalidatesSessionAndPreventsRegistration() throws Exception {
+    void closingStoreEndsSession() throws Exception {
         VaultStore store = new VaultStore(directory);
         VaultStore.Session session;
         try (store) {
-            session = store.register(ACCOUNT, ACCOUNT_PASSWORD.toCharArray());
+            session = registerDemo(store);
             store.upsert(session, -1, "Почта", Mode.PLAIN, "login".toCharArray(),
                     Mode.PLAIN, "password".toCharArray());
         }
         assertTrue(session.entries().isEmpty());
         assertThrows(IllegalStateException.class, () -> store.register("other", ACCOUNT_PASSWORD.toCharArray()));
-        assertThrows(IllegalStateException.class, () -> store.signIn(ACCOUNT, ACCOUNT_PASSWORD.toCharArray()));
+        assertThrows(IllegalStateException.class, () -> signInAsDemo(store));
     }
 
     @Test
-    void failedFileReplacementKeepsTheOldValuesAndAllowsRetry() throws Exception {
+    void canRetryFailedSave() throws Exception {
         try (var store = new VaultStore(directory);
-             var session = store.register(ACCOUNT, ACCOUNT_PASSWORD.toCharArray())) {
+             var session = registerDemo(store)) {
             store.upsert(session, -1, "Почта", Mode.PLAIN, "login".toCharArray(),
                     Mode.FEISTEL, "before".toCharArray());
             Path file = vaultFile();
@@ -246,16 +256,16 @@ class VaultStoreTest {
             Files.delete(file);
             Files.move(backup, file);
             store.upsert(session, 0, "Изменение", Mode.PLAIN, new char[0], Mode.FEISTEL, "after".toCharArray());
-            try (var reopened = store.signIn(ACCOUNT, ACCOUNT_PASSWORD.toCharArray())) {
+            try (var reopened = signInAsDemo(store)) {
                 assertEquals("after", reopened.reveal(reopened.entries().getFirst().password()));
             }
         }
     }
 
     @Test
-    void invalidIndicesAndOversizedFieldsLeaveFileIntact() throws Exception {
+    void invalidChangesLeaveFileIntact() throws Exception {
         try (var store = new VaultStore(directory);
-             var session = store.register(ACCOUNT, ACCOUNT_PASSWORD.toCharArray())) {
+             var session = registerDemo(store)) {
             byte[] saved = Files.readAllBytes(vaultFile());
             for (int index : new int[]{-2, 0, 1000}) {
                 assertThrows(VaultException.class, () -> store.remove(session, index));
@@ -272,7 +282,7 @@ class VaultStoreTest {
     }
 
     @Test
-    void onlyOneProcessCanOpenDirectory() throws Exception {
+    void directoryStaysLockedUntilClose() throws Exception {
         try (var store = new VaultStore(directory)) {
             assertThrows(IOException.class, () -> new VaultStore(directory));
         }
@@ -280,6 +290,14 @@ class VaultStoreTest {
              var session = reopened.register(ACCOUNT, ACCOUNT_PASSWORD.toCharArray())) {
             assertTrue(session.entries().isEmpty());
         }
+    }
+
+    private static VaultStore.Session registerDemo(VaultStore store) throws IOException, GeneralSecurityException {
+        return store.register(ACCOUNT, ACCOUNT_PASSWORD.toCharArray());
+    }
+
+    private static VaultStore.Session signInAsDemo(VaultStore store) throws IOException, GeneralSecurityException {
+        return store.signIn(ACCOUNT, ACCOUNT_PASSWORD.toCharArray());
     }
 
     private Path vaultFile() throws IOException {
