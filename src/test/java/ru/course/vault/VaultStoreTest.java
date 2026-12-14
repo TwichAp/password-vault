@@ -19,7 +19,7 @@ class VaultStoreTest {
     @TempDir Path directory;
 
     @Test
-    void readsCredentialsWrittenByThePreviousJar() throws Exception {
+    void opensVersionOneVaultWithAllFieldModes() throws Exception {
         String name = HexFormat.of().formatHex(Crypto.digest("SHA-256", "compat".getBytes(StandardCharsets.UTF_8)));
         try (var fixture = getClass().getResourceAsStream("/version-1.vault")) {
             assertNotNull(fixture);
@@ -138,6 +138,22 @@ class VaultStoreTest {
             try (var first = store.signIn(ACCOUNT, ACCOUNT_PASSWORD.toCharArray())) {
                 assertEquals(1, first.entries().size());
             }
+        }
+    }
+
+    @Test
+    void editingOneFieldClearsOnlyTheReplacedBytes() throws Exception {
+        try (var store = new VaultStore(directory);
+             var session = store.register(ACCOUNT, ACCOUNT_PASSWORD.toCharArray())) {
+            Entry first = store.upsert(session, -1, "Сайт", Mode.BASE64, "login".toCharArray(),
+                    Mode.PLAIN, "old".toCharArray());
+            Entry edited = store.upsert(session, 0, "Сайт", Mode.BASE64, new char[0],
+                    Mode.PLAIN, "new".toCharArray());
+
+            assertSame(edited, session.entries().getFirst());
+            assertArrayEquals(new byte[3], first.password().data());
+            assertEquals("login", session.reveal(edited.login()));
+            assertEquals("new", session.reveal(edited.password()));
         }
     }
 

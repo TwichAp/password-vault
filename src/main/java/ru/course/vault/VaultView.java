@@ -20,6 +20,7 @@ import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
 
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 /** Формирует экран открытого хранилища и обрабатывает действия со списком. */
@@ -86,8 +87,8 @@ final class VaultView {
         add.setMinWidth(Region.USE_PREF_SIZE);
         add.getStyleClass().add("primary");
         add.setOnAction(event -> edit(null));
-        Button open = selectedAction("Открыть", () -> dialogs.showValues(table.getSelectionModel().getSelectedItem()));
-        Button edit = selectedAction("Изменить", () -> edit(table.getSelectionModel().getSelectedItem()));
+        Button open = selectedAction("Открыть", dialogs::showValues);
+        Button edit = selectedAction("Изменить", this::edit);
         Button remove = selectedAction("Удалить", this::remove);
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
@@ -110,19 +111,19 @@ final class VaultView {
     }
 
     /** Активирует кнопку только при наличии выделенной записи. */
-    private Button selectedAction(String label, Runnable action) {
+    private Button selectedAction(String label, Consumer<Entry> action) {
         Button button = new Button(label);
         button.setMinWidth(Region.USE_PREF_SIZE);
-        button.disableProperty().bind(table.getSelectionModel().selectedItemProperty().isNull());
-        button.setOnAction(event -> action.run());
+        var selected = table.getSelectionModel().selectedItemProperty();
+        button.disableProperty().bind(selected.isNull());
+        button.setOnAction(event -> action.accept(selected.get()));
         return button;
     }
 
-    /** Открывает форму редактирования или добавления и обновляет таблицу после сохранения. */
+    /** Индекс в полном списке может отличаться от номера строки в результатах поиска. */
     private void edit(Entry entry) {
         int index = entry == null ? -1 : session.entries().indexOf(entry);
-        dialogs.edit(index, entry, () -> {
-            Entry saved = index < 0 ? session.entries().getLast() : session.entries().get(index);
+        dialogs.edit(index, entry, saved -> {
             refresh(saved);
             if (table.getSelectionModel().isEmpty()) {
                 search.clear();
@@ -132,8 +133,7 @@ final class VaultView {
     }
 
     /** Запрашивает подтверждение и удаляет выделенную запись. */
-    private void remove() {
-        Entry entry = table.getSelectionModel().getSelectedItem();
+    private void remove(Entry entry) {
         if (!confirmRemoval(entry)) return;
         int index = session.entries().indexOf(entry);
         app.run(root, stage, "Удаление записи", () -> {

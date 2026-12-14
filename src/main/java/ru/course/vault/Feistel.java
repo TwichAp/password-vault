@@ -15,6 +15,7 @@ final class Feistel {
 
     /** Дополняет сообщение и шифрует его со случайным вектором инициализации. */
     static byte[] encrypt(byte[] input, byte[] key) throws GeneralSecurityException {
+        Mac mac = Crypto.mac(key);
         int padding = BLOCK_SIZE - input.length % BLOCK_SIZE;
         byte[] padded = Arrays.copyOf(input, input.length + padding);
         Arrays.fill(padded, input.length, padded.length, (byte) padding);
@@ -22,7 +23,6 @@ final class Feistel {
         ByteBuffer output = ByteBuffer.allocate(BLOCK_SIZE + padded.length).put(iv);
         ByteBuffer blocks = ByteBuffer.wrap(padded);
         ByteBuffer previous = ByteBuffer.wrap(iv);
-        Mac mac = Crypto.mac(key);
         try {
             long left = previous.getLong();
             long right = previous.getLong();
@@ -37,9 +37,14 @@ final class Feistel {
         }
     }
 
+    /** В начале поля хранится вектор инициализации, за ним хотя бы один целый блок. */
+    static boolean validLength(int length) {
+        return length >= 2 * BLOCK_SIZE && length % BLOCK_SIZE == 0;
+    }
+
     /** Расшифровывает блоки и удаляет проверенное дополнение. */
     static byte[] decrypt(byte[] input, byte[] key) throws GeneralSecurityException {
-        if (input.length < 2 * BLOCK_SIZE || input.length % BLOCK_SIZE != 0) {
+        if (!validLength(input.length)) {
             throw new GeneralSecurityException("Некорректная длина шифротекста Фейстеля.");
         }
         ByteBuffer blocks = ByteBuffer.wrap(input);

@@ -4,7 +4,9 @@ import javafx.application.Application;
 import javafx.concurrent.Task;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.scene.Cursor;
 import javafx.scene.Node;
+import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
@@ -43,7 +45,9 @@ public final class VaultApplication extends Application {
     public void start(Stage primaryStage) {
         stage = primaryStage;
         stage.setTitle("Менеджер паролей");
-        stage.setOnCloseRequest(event -> { if (busy) event.consume(); });
+        stage.setOnCloseRequest(event -> {
+            if (busy) event.consume();
+        });
         try {
             store = new VaultStore(dataDirectory());
         } catch (IOException | RuntimeException e) {
@@ -79,12 +83,12 @@ public final class VaultApplication extends Application {
         return Path.of(System.getProperty("user.home"), ".course-password-vault", "data");
     }
 
-    /** Показывает форму регистрации или входа и подставляет ранее введённый логин. */
+    /** При переходе между входом и регистрацией переносим только логин. */
     private void showAuth(boolean registration, String rememberedLogin) {
         TextField login = new TextField(rememberedLogin);
         login.setAccessibleText("Логин");
         PasswordField password = passwordField("Пароль");
-        PasswordField confirmation = passwordField("Повторите пароль");
+        PasswordField confirmation = registration ? passwordField("Повторите пароль") : null;
 
         Button submit = new Button(registration ? "Зарегистрироваться" : "Войти");
         submit.getStyleClass().add("primary");
@@ -94,13 +98,15 @@ public final class VaultApplication extends Application {
         VBox fields = new VBox(12, heading(registration ? "Регистрация" : "Вход в хранилище"),
                 labeledField(registration ? "Логин (3–64 символа)" : "Логин", login),
                 labeledField(registration ? "Пароль (от 12 символов)" : "Пароль", password));
-        if (registration) fields.getChildren().add(labeledField("Повторите пароль", confirmation));
+        if (registration) {
+            fields.getChildren().add(labeledField("Повторите пароль", confirmation));
+        }
         fields.setPadding(new Insets(20, 24, 22, 24));
         HBox actions = new HBox(8, submit, switchMode);
         actions.getStyleClass().add("form-actions");
         VBox form = new VBox(fields, actions);
         form.setPrefWidth(410);
-        submit.setOnAction(event -> authenticate(form, registration, login.getText(), password, confirmation));
+        submit.setOnAction(event -> authenticate(form, login.getText(), password, confirmation));
         showForm(form);
     }
 
@@ -121,26 +127,22 @@ public final class VaultApplication extends Application {
         return new VBox(4, label, field);
     }
 
-    /** Проверяет подтверждение и выполняет вход или регистрацию в фоновом потоке. */
-    private void authenticate(Node form, boolean registration, String login, PasswordField field,
-                              PasswordField confirmation) {
-        char[] password = field.getText().toCharArray();
+    /** При опечатке достаточно исправить подтверждение. Первый пароль остаётся в форме. */
+    private void authenticate(Node form, String login, PasswordField field, PasswordField confirmation) {
+        boolean registration = confirmation != null;
         if (registration) {
-            char[] repeated = takePassword(confirmation);
-            boolean equal = Arrays.equals(password, repeated);
-            Arrays.fill(repeated, '\0');
-            if (!equal) {
-                Arrays.fill(password, '\0');
+            boolean matches = field.getText().equals(confirmation.getText());
+            confirmation.clear();
+            if (!matches) {
                 showMessage(stage, Alert.AlertType.ERROR, "Регистрация", "Пароли не совпадают.");
                 confirmation.requestFocus();
                 return;
             }
         }
-        field.clear();
+        char[] password = takePassword(field);
         run(form, stage, registration ? "Регистрация" : "Вход", () -> {
             try {
-                if (registration) return store.register(login, password);
-                return store.signIn(login, password);
+                return registration ? store.register(login, password) : store.signIn(login, password);
             } finally {
                 Arrays.fill(password, '\0');
             }
@@ -161,7 +163,7 @@ public final class VaultApplication extends Application {
         if (busy) return;
         String login = session.login;
         endSession();
-        LOG.info("Хранилище заблокировано");
+        LOG.info("Выход из аккаунта");
         showAuth(false, login);
     }
 
@@ -174,7 +176,7 @@ public final class VaultApplication extends Application {
     }
 
     /** Подбирает размер окна по форме входа или таблице записей. */
-    private void setScreen(javafx.scene.Parent content) {
+    private void setScreen(Parent content) {
         if (stage.getScene() == null) {
             stage.setScene(new Scene(content));
             stage.getScene().getStylesheets().add(stylesheet());
@@ -188,11 +190,13 @@ public final class VaultApplication extends Application {
     <T> void run(Node region, Window owner, String operation, Callable<T> work, Consumer<T> success) {
         busy = true;
         region.setDisable(true);
-        owner.getScene().setCursor(javafx.scene.Cursor.WAIT);
+        owner.getScene().setCursor(Cursor.WAIT);
         Task<T> task = new Task<>() {
             /** Выполняет операцию вне потока интерфейса. */
             @Override
-            protected T call() throws Exception { return work.call(); }
+            protected T call() throws Exception {
+                return work.call();
+            }
         };
         task.setOnSucceeded(event -> {
             finish(region, owner);
@@ -212,11 +216,13 @@ public final class VaultApplication extends Application {
     private void finish(Node region, Window owner) {
         busy = false;
         region.setDisable(false);
-        owner.getScene().setCursor(javafx.scene.Cursor.DEFAULT);
+        owner.getScene().setCursor(Cursor.DEFAULT);
     }
 
     /** Возвращает состояние фоновой операции для обработчиков закрытия окон. */
-    boolean isBusy() { return busy; }
+    boolean isBusy() {
+        return busy;
+    }
 
     /** Формирует сообщение ошибки для интерфейса без данных из технического исключения. */
     private static String friendlyMessage(Throwable failure) {

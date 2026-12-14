@@ -5,7 +5,7 @@ plugins {
 }
 
 group = 'ru.course'
-version = '1.0.0'
+version = '1.0.1'
 
 repositories {
     mavenCentral()
@@ -13,8 +13,8 @@ repositories {
 
 def javafxVersion = '21.0.11'
 
-// JVM на Windows читает пути запуска тестов и javadoc в системной кодировке.
-// При несовместимом пути выносим промежуточные файлы в каталог Gradle.
+// В Windows путь к классам в аргументах JUnit и Javadoc может потерять кириллицу.
+// В этом случае компилируем в кэше Gradle, а JAR и отчёты оставляем в проекте.
 def nativeCharset = Charset.forName(System.getProperty('native.encoding', 'UTF-8'))
 if (!nativeCharset.newEncoder().canEncode(projectDir.absolutePath)) {
     def projectId = UUID.nameUUIDFromBytes(projectDir.absolutePath.getBytes('UTF-8'))
@@ -40,17 +40,6 @@ dependencies {
     testImplementation platform('org.junit:junit-bom:5.13.4')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-}
-
-sourceSets {
-    main {
-        java.srcDirs = ['src']
-        resources.srcDirs = ['resources']
-    }
-    test {
-        java.srcDirs = ['test']
-        resources.srcDirs = ['test/resources']
-    }
 }
 
 application {

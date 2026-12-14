@@ -19,5 +19,7 @@ enum Mode {
 
     /** Возвращает название режима для интерфейса. */
     @Override
-    public String toString() { return label; }
+    public String toString() {
+        return label;
+    }
 }

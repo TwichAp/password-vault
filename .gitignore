@@ -4,6 +4,8 @@ build/
 .idea/
 *.iml
 *.vault
-!test/resources/version-1.vault
+!src/test/resources/version-1.vault
 .vault.lock
 logs/
+vault-*.tmp
+/*.docx

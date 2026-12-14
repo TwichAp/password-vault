@@ -20,6 +20,7 @@ import javafx.stage.Window;
 
 import java.security.GeneralSecurityException;
 import java.util.Arrays;
+import java.util.function.Consumer;
 
 /** Показывает формы редактирования, просмотра и проверки полей записи. */
 final class EntryDialog {
@@ -36,8 +37,8 @@ final class EntryDialog {
         this.session = session;
     }
 
-    /** Показывает форму выбора режимов и сохранения записи. */
-    void edit(int index, Entry entry, Runnable onSaved) {
+    /** Вызывает обработчик только после сохранения записи в хранилище. */
+    void edit(int index, Entry entry, Consumer<Entry> onSaved) {
         boolean creating = entry == null;
         TextField title = new TextField(creating ? "" : entry.title());
         title.setPromptText("Например, учебный портал");
@@ -76,7 +77,7 @@ final class EntryDialog {
 
     /** Передаёт данные формы на сохранение и закрывает окно после записи на диск. */
     private void save(Dialog<ButtonType> dialog, int index, String title, FieldEditor login,
-                      FieldEditor password, Runnable onSaved) {
+                      FieldEditor password, Consumer<Entry> onSaved) {
         char[] loginText = login.input.getText().toCharArray();
         char[] passwordText = password.input.getText().toCharArray();
         Mode loginMode = login.mode.getValue();
@@ -84,15 +85,14 @@ final class EntryDialog {
         DialogPane pane = dialog.getDialogPane();
         app.run(pane, pane.getScene().getWindow(), "Сохранение записи", () -> {
             try {
-                store.upsert(session, index, title, loginMode, loginText, passwordMode, passwordText);
-                return null;
+                return store.upsert(session, index, title, loginMode, loginText, passwordMode, passwordText);
             } finally {
                 Arrays.fill(loginText, '\0');
                 Arrays.fill(passwordText, '\0');
             }
-        }, ignored -> {
+        }, saved -> {
             dialog.close();
-            onSaved.run();
+            onSaved.accept(saved);
         });
     }
 
@@ -109,12 +109,12 @@ final class EntryDialog {
     /** Создаёт блок просмотра или проверки в зависимости от режима поля. */
     private VBox valueViewer(DialogPane pane, String name, StoredValue value) {
         Label label = new Label(name + " (" + value.mode() + ")");
-        VBox controls = value.mode().reversible ? revealControls(pane, value) : verifyControls(pane, value);
+        Node controls = value.mode().reversible ? revealControls(pane, value) : verifyControls(pane, value);
         return new VBox(6, label, controls);
     }
 
     /** Добавляет переключатель видимости для обратимого значения. */
-    private VBox revealControls(DialogPane pane, StoredValue value) {
+    private HBox revealControls(DialogPane pane, StoredValue value) {
         TextField visible = new TextField();
         visible.setEditable(false);
         visible.setPromptText("Значение скрыто");
@@ -128,7 +128,7 @@ final class EntryDialog {
             }
         });
         HBox.setHgrow(visible, Priority.ALWAYS);
-        return new VBox(new HBox(8, visible, toggle));
+        return new HBox(8, visible, toggle);
     }
 
     /** Раскрывает значение и сообщает об ошибке чтения, если она возникла. */
@@ -173,7 +173,9 @@ final class EntryDialog {
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.initOwner(parent);
         dialog.setTitle(title);
-        dialog.setOnCloseRequest(event -> { if (app.isBusy()) event.consume(); });
+        dialog.setOnCloseRequest(event -> {
+            if (app.isBusy()) event.consume();
+        });
         DialogPane pane = dialog.getDialogPane();
         pane.setContent(content);
         pane.getButtonTypes().add(VaultApplication.CLOSE);

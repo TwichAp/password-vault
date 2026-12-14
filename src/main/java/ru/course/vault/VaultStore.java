@@ -2,10 +2,6 @@ package ru.course.vault;
 
 import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
-import java.io.DataInputStream;
-import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -20,21 +16,21 @@ import java.nio.file.StandardOpenOption;
 import java.security.GeneralSecurityException;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 
-/** Хранит зашифрованные файлы аккаунтов и сериализует изменения на диске. */
+/** Управляет файлами аккаунтов. В одном каталоге может работать только один экземпляр приложения. */
 final class VaultStore implements AutoCloseable {
     static final int PASSWORD_LIMIT = 1024;
     static final int TITLE_LIMIT = 120;
-    private static final int ENTRY_LIMIT = 1000;
+    static final int ENTRY_LIMIT = 1000;
     private static final int FILE_LIMIT = 16 * 1024 * 1024;
     private static final int MAGIC = 0x50564c54; // PVLT
     private static final int VERSION = 1;
     private static final int HEADER_SIZE = 8 + Crypto.SALT_SIZE + Crypto.NONCE_SIZE;
     private static final String AUTH_ERROR = "Вход невозможен. Проверьте логин и пароль.";
+    private static final String ALREADY_OPEN = "Хранилище уже открыто в другом окне приложения.";
 
     private final Path directory;
     private final FileChannel lockChannel;
@@ -49,12 +45,14 @@ final class VaultStore implements AutoCloseable {
                 StandardOpenOption.CREATE, StandardOpenOption.WRITE);
         try {
             lock = lockChannel.tryLock();
-            if (lock == null) throw new VaultException("Хранилище уже открыто в другом окне приложения.");
-        } catch (OverlappingFileLockException e) {
-            lockChannel.close();
-            throw new VaultException("Хранилище уже открыто в другом окне приложения.", e);
+            if (lock == null) {
+                throw new VaultException(ALREADY_OPEN);
+            }
         } catch (IOException | RuntimeException e) {
             lockChannel.close();
+            if (e instanceof OverlappingFileLockException) {
+                throw new VaultException(ALREADY_OPEN, e);
+            }
             throw e;
         }
     }
@@ -141,7 +139,7 @@ final class VaultStore implements AutoCloseable {
         Cipher cipher = Crypto.vaultCipher(Cipher.DECRYPT_MODE, session.vaultKey, nonce, header, session.id);
         byte[] plaintext = cipher.doFinal(file, HEADER_SIZE, file.length - HEADER_SIZE);
         try {
-            readEntries(session, plaintext);
+            session.entries = EntryCodec.readEntries(plaintext);
         } finally {
             Arrays.fill(plaintext, (byte) 0);
         }
@@ -159,9 +157,12 @@ final class VaultStore implements AutoCloseable {
         }
     }
 
-    /** Создаёт или обновляет запись после проверки названия, значений и режимов. */
-    synchronized void upsert(Session session, int index, String title, Mode loginMode, char[] login,
-                             Mode passwordMode, char[] password) throws IOException, GeneralSecurityException {
+    /**
+     * Сохраняет запись и возвращает её для выделения в таблице.
+     * Индекс −1 означает добавление. При правке пустое поле сохраняет прежнее значение.
+     */
+    synchronized Entry upsert(Session session, int index, String title, Mode loginMode, char[] login,
+                              Mode passwordMode, char[] password) throws IOException, GeneralSecurityException {
         requireActive(session);
         if (title.isBlank() || title.length() > TITLE_LIMIT) {
             throw new VaultException("Введите название длиной до 120 символов.");
@@ -172,19 +173,21 @@ final class VaultStore implements AutoCloseable {
         }
         validateValue("Логин", login, loginMode, previous == null ? null : previous.login());
         validateValue("Пароль", password, passwordMode, previous == null ? null : previous.password());
-        saveEntry(session, index, title.strip(), previous, loginMode, login, passwordMode, password);
+        return saveEntry(session, index, title.strip(), previous, loginMode, login, passwordMode, password);
     }
 
-    /** Преобразует новые значения и заменяет состояние сессии после записи файла. */
-    private void saveEntry(Session session, int index, String title, Entry previous, Mode loginMode, char[] login,
-                           Mode passwordMode, char[] password) throws IOException, GeneralSecurityException {
+    /** Старое и новое состояния могут делить одно поле. Очищаем только те байты, которые больше не нужны. */
+    private Entry saveEntry(Session session, int index, String title, Entry previous, Mode loginMode, char[] login,
+                            Mode passwordMode, char[] password) throws IOException, GeneralSecurityException {
+        Entry replacement;
         StoredValue newLogin = null;
         StoredValue newPassword = null;
         try {
             newLogin = login.length == 0 ? previous.login() : StoredValue.create(loginMode, login, session.feistelKey);
             newPassword = password.length == 0 ? previous.password()
                     : StoredValue.create(passwordMode, password, session.feistelKey);
-            commitEntry(session, index, new Entry(title, newLogin, newPassword));
+            replacement = new Entry(title, newLogin, newPassword);
+            commitEntry(session, index, replacement);
         } catch (IOException | GeneralSecurityException | RuntimeException e) {
             if (newLogin != null && login.length != 0) newLogin.clear();
             if (newPassword != null && password.length != 0) newPassword.clear();
@@ -194,6 +197,7 @@ final class VaultStore implements AutoCloseable {
             if (previous.login() != newLogin) previous.login().clear();
             if (previous.password() != newPassword) previous.password().clear();
         }
+        return replacement;
     }
 
     /** Собирает список для записи, сохраняя исходный до завершения операции. */
@@ -231,7 +235,7 @@ final class VaultStore implements AutoCloseable {
     /** Обновляет список в памяти только после успешной замены файла. */
     private void commit(Session session, List<Entry> next) throws IOException, GeneralSecurityException {
         write(session, next);
-        session.entries = Collections.unmodifiableList(next);
+        session.entries = List.copyOf(next);
     }
 
     /** Шифрует сериализованные записи и сохраняет файл с новым nonce. */
@@ -239,23 +243,9 @@ final class VaultStore implements AutoCloseable {
         byte[] nonce = Crypto.random(Crypto.NONCE_SIZE);
         byte[] header = ByteBuffer.allocate(HEADER_SIZE).putInt(MAGIC).putInt(VERSION)
                 .put(session.salt).put(nonce).array();
-        byte[] ciphertext = encryptEntries(session, entries, nonce, header);
+        Cipher cipher = Crypto.vaultCipher(Cipher.ENCRYPT_MODE, session.vaultKey, nonce, header, session.id);
+        byte[] ciphertext = EntryCodec.encryptEntries(entries, cipher);
         replaceFile(session, header, ciphertext);
-    }
-
-    /** Сериализует записи и очищает буферы открытых данных после шифрования. */
-    private static byte[] encryptEntries(Session session, List<Entry> entries, byte[] nonce, byte[] header)
-            throws IOException, GeneralSecurityException {
-        try (var buffer = new WipingBuffer(); var output = new DataOutputStream(buffer)) {
-            output.writeInt(entries.size());
-            for (Entry entry : entries) {
-                output.writeUTF(entry.title());
-                writeValue(output, entry.login());
-                writeValue(output, entry.password());
-            }
-            Cipher cipher = Crypto.vaultCipher(Cipher.ENCRYPT_MODE, session.vaultKey, nonce, header, session.id);
-            return buffer.encrypt(cipher);
-        }
     }
 
     /** Сохраняет зашифрованные данные во временный файл и атомарно заменяет прежний. */
@@ -280,45 +270,10 @@ final class VaultStore implements AutoCloseable {
         while (buffer.hasRemaining()) channel.write(buffer);
     }
 
-    /** Записывает имя режима, длину и содержимое поля. */
-    private static void writeValue(DataOutputStream output, StoredValue value) throws IOException {
-        output.writeUTF(value.mode().name());
-        output.writeInt(value.data().length);
-        output.write(value.data());
-    }
-
-    /** Загружает записи из аутентифицированного буфера с проверкой границ. */
-    private static void readEntries(Session session, byte[] plaintext) throws IOException {
-        try (var input = new DataInputStream(new ByteArrayInputStream(plaintext))) {
-            int count = input.readInt();
-            if (count < 0 || count > ENTRY_LIMIT) throw damaged();
-            List<Entry> entries = new ArrayList<>(count);
-            session.entries = Collections.unmodifiableList(entries);
-            for (int i = 0; i < count; i++) {
-                String title = input.readUTF();
-                if (title.isBlank() || title.length() > TITLE_LIMIT) throw damaged();
-                entries.add(new Entry(title, readValue(input), readValue(input)));
-            }
-            if (input.read() != -1) throw damaged();
-        } catch (IllegalArgumentException e) {
-            throw damaged();
-        }
-    }
-
-    /** Восстанавливает одно поле из входного потока и проверяет его длину. */
-    private static StoredValue readValue(DataInputStream input) throws IOException {
-        Mode mode = Mode.valueOf(input.readUTF());
-        int length = input.readInt();
-        if (length <= 0 || length > PASSWORD_LIMIT * 4 + 32) throw damaged();
-        if (mode == Mode.MD5 && length != 16) throw damaged();
-        if (mode == Mode.SALTED && length != Crypto.SALT_SIZE + 32) throw damaged();
-        byte[] bytes = input.readNBytes(length);
-        if (bytes.length != length) throw damaged();
-        return new StoredValue(mode, bytes);
-    }
-
     /** Строит имя файла по идентификатору аккаунта. */
-    private Path file(byte[] id) { return directory.resolve(HexFormat.of().formatHex(id) + ".vault"); }
+    private Path file(byte[] id) {
+        return directory.resolve(HexFormat.of().formatHex(id) + ".vault");
+    }
 
     /** Вычисляет постоянный идентификатор логина без учёта регистра. */
     private static byte[] accountId(String login) throws GeneralSecurityException {
@@ -326,7 +281,7 @@ final class VaultStore implements AutoCloseable {
     }
 
     /** Формирует сообщение о повреждённом или неизвестном формате. */
-    private static IOException damaged() {
+    static VaultException damaged() {
         return new VaultException("Файл хранилища повреждён или имеет неподдерживаемый формат.");
     }
 
@@ -351,18 +306,6 @@ final class VaultStore implements AutoCloseable {
         lockChannel.close();
     }
 
-    /** Очищает внутренний байтовый буфер при закрытии. */
-    private static final class WipingBuffer extends ByteArrayOutputStream {
-        /** Передаёт в шифр только заполненную часть массива. */
-        byte[] encrypt(Cipher cipher) throws GeneralSecurityException {
-            return cipher.doFinal(buf, 0, count);
-        }
-
-        /** Обнуляет выделенный массив. */
-        @Override
-        public void close() { Arrays.fill(buf, (byte) 0); }
-    }
-
     /** Удерживает ключи и список записей одного открытого аккаунта. */
     final class Session implements AutoCloseable {
         final String login;
@@ -383,9 +326,11 @@ final class VaultStore implements AutoCloseable {
         }
 
         /** Возвращает неизменяемый снимок списка. */
-        List<Entry> entries() { return entries; }
+        List<Entry> entries() {
+            return entries;
+        }
 
-        /** Отклоняет изменение или удаление записи с устаревшим индексом. */
+        /** Проверяет индекс в полном списке аккаунта. */
         private Entry entryAt(int index) throws VaultException {
             if (index < 0 || index >= entries.size()) {
                 throw new VaultException("Запись не найдена. Выберите её в списке заново.");

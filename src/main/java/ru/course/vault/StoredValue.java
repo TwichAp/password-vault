@@ -15,22 +15,21 @@ record StoredValue(Mode mode, byte[] data) {
         Arrays.fill(data, (byte) 0);
     }
 
-    /** Преобразует значение в выбранный формат хранения. */
+    /** Для PBKDF2 нужны исходные символы. Остальные режимы работают с байтами UTF-8. */
     static StoredValue create(Mode mode, char[] value, byte[] feistelKey) throws GeneralSecurityException {
-        if (mode == Mode.SALTED) {
-            return new StoredValue(mode, saltedHash(value, Crypto.random(Crypto.SALT_SIZE)));
-        }
-        byte[] bytes = utf8(value);
+        byte[] bytes = mode == Mode.SALTED ? null : utf8(value);
         try {
             return new StoredValue(mode, switch (mode) {
-                case PLAIN -> bytes.clone();
+                case PLAIN -> bytes;
                 case BASE64 -> Base64.getEncoder().encode(bytes);
                 case MD5 -> Crypto.digest("MD5", bytes);
                 case FEISTEL -> Feistel.encrypt(bytes, feistelKey);
-                case SALTED -> throw new AssertionError(mode);
+                case SALTED -> saltedHash(value, Crypto.random(Crypto.SALT_SIZE));
             });
         } finally {
-            Arrays.fill(bytes, (byte) 0);
+            if (bytes != null && mode != Mode.PLAIN) {
+                Arrays.fill(bytes, (byte) 0);
+            }
         }
     }
 
