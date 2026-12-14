@@ -1,0 +1,102 @@
+package ru.course.vault;
+
+import javax.crypto.Mac;
+import java.nio.ByteBuffer;
+import java.security.GeneralSecurityException;
+import java.util.Arrays;
+
+/** Реализует учебный восьмираундовый шифр Фейстеля в режиме CBC. */
+final class Feistel {
+    private static final int BLOCK_SIZE = 16;
+    private static final int ROUNDS = 8;
+
+    /** Запрещает создание экземпляра класса утилит. */
+    private Feistel() {}
+
+    /** Дополняет сообщение и шифрует его со случайным вектором инициализации. */
+    static byte[] encrypt(byte[] input, byte[] key) throws GeneralSecurityException {
+        int padding = BLOCK_SIZE - input.length % BLOCK_SIZE;
+        byte[] padded = Arrays.copyOf(input, input.length + padding);
+        Arrays.fill(padded, input.length, padded.length, (byte) padding);
+        byte[] iv = Crypto.random(BLOCK_SIZE);
+        ByteBuffer output = ByteBuffer.allocate(BLOCK_SIZE + padded.length).put(iv);
+        ByteBuffer blocks = ByteBuffer.wrap(padded);
+        ByteBuffer previous = ByteBuffer.wrap(iv);
+        Mac mac = Crypto.mac(key);
+        try {
+            long left = previous.getLong();
+            long right = previous.getLong();
+            while (blocks.hasRemaining()) {
+                transform(blocks.getLong() ^ left, blocks.getLong() ^ right, mac, true, output);
+                left = output.getLong(output.position() - BLOCK_SIZE);
+                right = output.getLong(output.position() - Long.BYTES);
+            }
+            return output.array();
+        } finally {
+            Arrays.fill(padded, (byte) 0);
+        }
+    }
+
+    /** Расшифровывает блоки и удаляет проверенное дополнение. */
+    static byte[] decrypt(byte[] input, byte[] key) throws GeneralSecurityException {
+        if (input.length < 2 * BLOCK_SIZE || input.length % BLOCK_SIZE != 0) {
+            throw new GeneralSecurityException("Некорректная длина шифротекста Фейстеля.");
+        }
+        ByteBuffer blocks = ByteBuffer.wrap(input);
+        ByteBuffer output = ByteBuffer.allocate(input.length - BLOCK_SIZE);
+        Mac mac = Crypto.mac(key);
+        long previousLeft = blocks.getLong();
+        long previousRight = blocks.getLong();
+        while (blocks.hasRemaining()) {
+            long left = blocks.getLong();
+            long right = blocks.getLong();
+            int position = output.position();
+            transform(left, right, mac, false, output);
+            output.putLong(position, output.getLong(position) ^ previousLeft);
+            output.putLong(position + Long.BYTES, output.getLong(position + Long.BYTES) ^ previousRight);
+            previousLeft = left;
+            previousRight = right;
+        }
+        return unpad(output.array());
+    }
+
+    /** Последний байт задаёт длину дополнения PKCS#7. Проверяются все байты хвоста. */
+    private static byte[] unpad(byte[] padded) throws GeneralSecurityException {
+        try {
+            int padding = Byte.toUnsignedInt(padded[padded.length - 1]);
+            if (padding == 0 || padding > BLOCK_SIZE) {
+                throw new GeneralSecurityException("Некорректное дополнение блока Фейстеля.");
+            }
+            for (int i = padded.length - padding; i < padded.length; i++) {
+                if (padded[i] != padding) {
+                    throw new GeneralSecurityException("Некорректное дополнение блока Фейстеля.");
+                }
+            }
+            return Arrays.copyOf(padded, padded.length - padding);
+        } finally {
+            Arrays.fill(padded, (byte) 0);
+        }
+    }
+
+    /** Преобразует один блок с прямым или обратным порядком раундов. */
+    private static void transform(long left, long right, Mac mac, boolean encrypt, ByteBuffer out) {
+        ByteBuffer input = ByteBuffer.allocate(1 + Long.BYTES);
+        for (int step = 0; step < ROUNDS; step++) {
+            int round = encrypt ? step : ROUNDS - 1 - step;
+            long half = encrypt ? right : left;
+            input.put(0, (byte) round).putLong(1, half);
+            byte[] hash = mac.doFinal(input.array());
+            long mixed = ByteBuffer.wrap(hash).getLong();
+            Arrays.fill(hash, (byte) 0);
+            if (encrypt) {
+                right = left ^ mixed;
+                left = half;
+            } else {
+                left = right ^ mixed;
+                right = half;
+            }
+        }
+        out.putLong(left).putLong(right);
+        Arrays.fill(input.array(), (byte) 0);
+    }
+}

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Configuration status="WARN">
+    <Properties>
+        <Property name="logDir">${sys:vault.logDir:-${env:LOCALAPPDATA:-${sys:user.home}}/CoursePasswordVault/logs}</Property>
+        <Property name="layout">%d{yyyy-MM-dd HH:mm:ss} %-5level %msg%n</Property>
+    </Properties>
+    <Appenders>
+        <Console name="Console" target="SYSTEM_OUT">
+            <PatternLayout pattern="${layout}" charset="UTF-8"/>
+        </Console>
+        <RollingFile name="File" fileName="${logDir}/vault.log" filePattern="${logDir}/vault-%i.log.gz">
+            <PatternLayout pattern="${layout}" charset="UTF-8"/>
+            <Policies>
+                <SizeBasedTriggeringPolicy size="1 MB"/>
+            </Policies>
+            <DefaultRolloverStrategy max="3"/>
+        </RollingFile>
+    </Appenders>
+    <Loggers>
+        <Root level="info">
+            <AppenderRef ref="Console"/>
+            <AppenderRef ref="File"/>
+        </Root>
+    </Loggers>
+</Configuration>

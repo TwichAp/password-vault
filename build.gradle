@@ -1,0 +1,88 @@
+import java.nio.charset.Charset
+
+plugins {
+    id 'application'
+}
+
+group = 'ru.course'
+version = '1.0.0'
+
+repositories {
+    mavenCentral()
+}
+
+def javafxVersion = '21.0.11'
+
+// JVM на Windows читает пути запуска тестов и javadoc в системной кодировке.
+// При несовместимом пути выносим промежуточные файлы в каталог Gradle.
+def nativeCharset = Charset.forName(System.getProperty('native.encoding', 'UTF-8'))
+if (!nativeCharset.newEncoder().canEncode(projectDir.absolutePath)) {
+    def projectId = UUID.nameUUIDFromBytes(projectDir.absolutePath.getBytes('UTF-8'))
+    layout.buildDirectory.set(new File(gradle.gradleUserHomeDir, "vault-build/${projectId}"))
+    tasks.named('jar') { destinationDirectory.set(file('build/libs')) }
+    tasks.named('test') {
+        reports.html.outputLocation.set(file('build/reports/tests/test'))
+        reports.junitXml.outputLocation.set(file('build/test-results/test'))
+    }
+    tasks.named('javadoc') { destinationDir = file('build/docs/javadoc') }
+    tasks.withType(AbstractArchiveTask).matching { it.name in ['distZip', 'distTar'] }.configureEach {
+        destinationDirectory.set(file('build/distributions'))
+    }
+}
+
+dependencies {
+    for (def module : ['base', 'graphics', 'controls']) {
+        implementation("org.openjfx:javafx-${module}:${javafxVersion}:win") { transitive = false }
+    }
+    implementation 'org.apache.logging.log4j:log4j-api:2.26.1'
+    runtimeOnly 'org.apache.logging.log4j:log4j-core:2.26.1'
+
+    testImplementation platform('org.junit:junit-bom:5.13.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+sourceSets {
+    main {
+        java.srcDirs = ['src']
+        resources.srcDirs = ['resources']
+    }
+    test {
+        java.srcDirs = ['test']
+        resources.srcDirs = ['test/resources']
+    }
+}
+
+application {
+    mainClass = 'ru.course.vault.Main'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 21
+    options.encoding = 'UTF-8'
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+}
+
+tasks.named('javadoc') {
+    options.encoding = 'UTF-8'
+    options.charSet = 'UTF-8'
+    options.docEncoding = 'UTF-8'
+    options.memberLevel = JavadocMemberLevel.PRIVATE
+    options.addBooleanOption('Xdoclint:all,-missing', true)
+}
+
+tasks.named('jar') {
+    archiveFileName = 'password-vault.jar'
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    manifest {
+        attributes('Main-Class': application.mainClass.get(), 'Multi-Release': 'true',
+                'Enable-Native-Access': 'ALL-UNNAMED')
+    }
+    from {
+        configurations.runtimeClasspath.collect { zipTree(it) }
+    }
+    exclude '**/module-info.class', 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA'
+}
