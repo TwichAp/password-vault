@@ -18,10 +18,10 @@ import java.util.List;
  * Имена констант {@link Mode} входят в формат и должны сохраняться при изменении подписей в окне.
  */
 final class EntryCodec {
-    /** Все операции работают с переданным буфером или шифром. */
+    /** Буфер создаётся заново для каждого списка, между вызовами данные не хранятся. */
     private EntryCodec() {}
 
-    /** Записывает количество записей, затем для каждой записи — название, логин и пароль. */
+    /** Шифрует список целиком. Перед первой записью в буфер попадает число записей. */
     static byte[] encryptEntries(List<Entry> entries, Cipher cipher) throws IOException, GeneralSecurityException {
         try (var buffer = new WipingBuffer(); var output = new DataOutputStream(buffer)) {
             output.writeInt(entries.size());
@@ -34,14 +34,14 @@ final class EntryCodec {
         }
     }
 
-    /** Длина поля измеряется в байтах после преобразования. */
+    /** Записывает имя режима, размер преобразованного поля в байтах и сами данные. */
     private static void writeValue(DataOutputStream output, StoredValue value) throws IOException {
         output.writeUTF(value.mode().name());
         output.writeInt(value.data().length);
         output.write(value.data());
     }
 
-    /** Возвращает список только после проверки всех записей и конца буфера. */
+    /** Читает ровно столько записей, сколько указано в начале списка. Лишние байты считаются ошибкой. */
     static List<Entry> readEntries(byte[] plaintext) throws IOException {
         List<Entry> entries = new ArrayList<>();
         try (var input = new DataInputStream(new ByteArrayInputStream(plaintext))) {
@@ -81,7 +81,7 @@ final class EntryCodec {
         }
     }
 
-    /** Проверяет размер до выделения массива. Входной поток всегда читает из памяти. */
+    /** Сверяет длину поля с остатком буфера до выделения памяти под значение. */
     private static StoredValue readValue(DataInputStream input) throws IOException {
         Mode mode = Mode.valueOf(input.readUTF());
         int length = input.readInt();
@@ -112,7 +112,7 @@ final class EntryCodec {
             return cipher.doFinal(buf, 0, count);
         }
 
-        /** Очищает массив и при ошибке шифрования. */
+        /** Стирает открытые данные даже в случае ошибки шифрования. */
         @Override
         public void close() {
             Arrays.fill(buf, (byte) 0);

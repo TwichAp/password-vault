@@ -8,14 +8,14 @@ import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.Base64;
 
-/** Содержит режим поля и байты, полученные после его обработки. */
+/** Режим хранения поля и его содержимое до шифрования всего списка. */
 record StoredValue(Mode mode, byte[] data) {
     /** Обнуляет байты поля после замены записи или выхода из аккаунта. */
     void clear() {
         Arrays.fill(data, (byte) 0);
     }
 
-    /** Для PBKDF2 нужны исходные символы. Остальные режимы работают с байтами UTF-8. */
+    /** Преобразует поле для записи в файл. PBKDF2 принимает символы, остальные режимы работают с байтами UTF-8. */
     static StoredValue create(Mode mode, char[] value, byte[] feistelKey) throws GeneralSecurityException {
         byte[] bytes = mode == Mode.SALTED ? null : utf8(value);
         try {
@@ -43,7 +43,7 @@ record StoredValue(Mode mode, byte[] data) {
         }
     }
 
-    /** Раскрывает значение, если режим поддерживает обратное преобразование. */
+    /** Восстанавливает текст поля. Для MD5 и PBKDF2 доступна только проверка через {@link #matches}. */
     String reveal(byte[] feistelKey) throws GeneralSecurityException {
         byte[] bytes = switch (mode) {
             case PLAIN -> data.clone();
@@ -58,7 +58,7 @@ record StoredValue(Mode mode, byte[] data) {
         }
     }
 
-    /** Сравнивает представленное значение с полем, сохранённым как хеш. */
+    /** Сверяет хеш введённого текста с сохранённым. Для PBKDF2 берёт соль из самого поля. */
     boolean matches(char[] candidate) throws GeneralSecurityException {
         byte[] actual;
         if (mode == Mode.SALTED) {

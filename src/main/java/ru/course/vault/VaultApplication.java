@@ -30,7 +30,7 @@ import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.function.Consumer;
 
-/** Управляет входом и жизненным циклом графического приложения. */
+/** Главное окно менеджера паролей. После входа на месте формы появляется таблица записей. */
 public final class VaultApplication extends Application {
     static final Logger LOG = LogManager.getLogger(VaultApplication.class);
     static final ButtonType CANCEL = new ButtonType("Отмена", ButtonBar.ButtonData.CANCEL_CLOSE);
@@ -40,7 +40,7 @@ public final class VaultApplication extends Application {
     private VaultStore.Session session;
     private boolean busy;
 
-    /** Открывает каталог приложения и выводит форму входа. */
+    /** Открывает хранилище перед показом формы входа. Если каталог занят, объясняет причину и завершает работу. */
     @Override
     public void start(Stage primaryStage) {
         stage = primaryStage;
@@ -73,7 +73,7 @@ public final class VaultApplication extends Application {
         LOG.info("Приложение закрыто");
     }
 
-    /** Выбирает локальный каталог пользователя или путь, указанный при запуске. */
+    /** Параметр {@code -Dvault.dataDir} позволяет запустить приложение с отдельным каталогом данных. */
     private static Path dataDirectory() {
         String override = System.getProperty("vault.dataDir");
         if (override != null && !override.isBlank()) return Path.of(override);
@@ -82,7 +82,7 @@ public final class VaultApplication extends Application {
         return Path.of(System.getProperty("user.home"), ".course-password-vault", "data");
     }
 
-    /** При переходе между входом и регистрацией переносим только логин. */
+    /** При переключении между входом и регистрацией сохраняется только введённый логин. */
     private void showAuth(boolean registration, String rememberedLogin) {
         TextField login = new TextField(rememberedLogin);
         login.setAccessibleText("Логин");
@@ -109,7 +109,7 @@ public final class VaultApplication extends Application {
         showForm(form);
     }
 
-    /** При выходе возвращает окно к размеру формы входа. */
+    /** Возвращает форме входа фиксированный размер, даже если таблица была развёрнута на весь экран. */
     private void showForm(VBox form) {
         stage.setMinWidth(0);
         stage.setMinHeight(0);
@@ -118,7 +118,7 @@ public final class VaultApplication extends Application {
         setScreen(form);
     }
 
-    /** Подпись остаётся видна после ввода текста и переводит фокус в своё поле. */
+    /** Ставит подпись над полем, чтобы она оставалась видна после ввода. */
     private static VBox labeledField(String caption, TextField field) {
         Label label = new Label(caption);
         label.setLabelFor(field);
@@ -148,7 +148,7 @@ public final class VaultApplication extends Application {
         }, this::showVault);
     }
 
-    /** Открывает таблицу с записями после успешного входа. */
+    /** Показывает записи открытого аккаунта и разрешает менять размер окна. */
     private void showVault(VaultStore.Session opened) {
         session = opened;
         stage.setResizable(true);
@@ -157,7 +157,7 @@ public final class VaultApplication extends Application {
         setScreen(new VaultView(this, stage, store, session).content());
     }
 
-    /** Возвращает пользователя к форме входа и очищает данные активной сессии. */
+    /** Закрывает сессию и подставляет прежний логин в форму входа. */
     void signOut() {
         if (busy) return;
         String login = session.login;
@@ -167,7 +167,7 @@ public final class VaultApplication extends Application {
         showAuth(false, login);
     }
 
-    /** Подбирает размер окна по форме входа или таблице записей. */
+    /** Меняет содержимое окна, сохраняя сцену и её стили. */
     private void setScreen(Parent content) {
         if (stage.getScene() == null) {
             stage.setScene(new Scene(content));
@@ -185,7 +185,7 @@ public final class VaultApplication extends Application {
     <T> void run(Node region, String operation, Callable<T> work, Consumer<T> success) {
         setBusy(region, true);
         Task<T> task = new Task<>() {
-            /** Выполняет операцию вне потока интерфейса. */
+            /** Длительные вычисления и запись файла выполняются в виртуальном потоке. */
             @Override
             protected T call() throws Exception {
                 return work.call();
@@ -212,12 +212,12 @@ public final class VaultApplication extends Application {
         region.getScene().setCursor(busy ? Cursor.WAIT : Cursor.DEFAULT);
     }
 
-    /** Возвращает состояние фоновой операции для обработчиков закрытия окон. */
+    /** Диалог проверяет этот флаг, прежде чем разрешить закрытие. */
     boolean isBusy() {
         return busy;
     }
 
-    /** Формирует сообщение ошибки для интерфейса без данных из технического исключения. */
+    /** Показывает текст {@link VaultException}, а для остальных ошибок подбирает понятное сообщение. */
     private static String friendlyMessage(Throwable failure) {
         if (failure instanceof VaultException) return failure.getMessage();
         if (failure instanceof AccessDeniedException) return "Нет доступа к папке хранилища.";
@@ -227,12 +227,12 @@ public final class VaultApplication extends Application {
         return "Не удалось обработать данные хранилища.";
     }
 
-    /** Показывает сообщение в модальном окне. */
+    /** Ждёт, пока пользователь закроет сообщение. */
     static void showMessage(Window owner, Alert.AlertType type, String title, String message) {
         alert(owner, type, title, message, CLOSE).showAndWait();
     }
 
-    /** Создаёт оформленное модальное окно сообщения или подтверждения. */
+    /** Готовит окно с заданными кнопками. При ошибке запуска родительского окна ещё нет. */
     static Alert alert(Window owner, Alert.AlertType type, String title, String message, ButtonType... buttons) {
         Alert alert = new Alert(type, message, buttons);
         if (owner != null) alert.initOwner(owner);
@@ -242,12 +242,12 @@ public final class VaultApplication extends Application {
         return alert;
     }
 
-    /** Загружает адрес общей таблицы стилей. */
+    /** Адрес {@code vault.css} внутри JAR для основного окна и диалогов. */
     static String stylesheet() {
         return Objects.requireNonNull(VaultApplication.class.getResource("/vault.css")).toExternalForm();
     }
 
-    /** Создаёт заголовок экрана. */
+    /** Заголовок формы входа, регистрации или списка записей. */
     static Label heading(String title) {
         Label label = new Label(title);
         label.getStyleClass().add("heading");
@@ -255,7 +255,7 @@ public final class VaultApplication extends Application {
         return label;
     }
 
-    /** Создаёт поле для скрытого ввода данных. */
+    /** Поле со скрытым вводом. Подсказка служит и названием для экранного диктора. */
     static PasswordField passwordField(String prompt) {
         PasswordField field = new PasswordField();
         field.setPromptText(prompt);
@@ -263,7 +263,7 @@ public final class VaultApplication extends Application {
         return field;
     }
 
-    /** Получает значение поля в массиве символов и удаляет текст из поля. */
+    /** Забирает пароль из формы и очищает поле. После работы вызывающий метод должен обнулить массив. */
     static char[] takePassword(PasswordField field) {
         char[] value = field.getText().toCharArray();
         field.clear();

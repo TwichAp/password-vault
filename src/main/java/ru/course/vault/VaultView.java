@@ -23,7 +23,7 @@ import javafx.stage.Stage;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
-/** Формирует экран открытого хранилища и обрабатывает действия со списком. */
+/** Таблица записей текущего аккаунта с поиском по названию. */
 final class VaultView {
     private final VaultApplication app;
     private final Stage stage;
@@ -36,7 +36,7 @@ final class VaultView {
     private final TableView<Entry> table = new TableView<>();
     private final BorderPane root = new BorderPane();
 
-    /** Связывает экран с активной сессией. */
+    /** Таблица и диалоги работают с одной сессией до выхода из аккаунта. */
     VaultView(VaultApplication app, Stage stage, VaultStore store, VaultStore.Session session) {
         this.app = app;
         this.stage = stage;
@@ -45,7 +45,7 @@ final class VaultView {
         dialogs = new EntryDialog(app, stage, store, session);
     }
 
-    /** Собирает таблицу, заголовок и панель действий. */
+    /** При первом показе выводит все записи и ставит курсор в строку поиска. */
     Parent content() {
         table.setId("entries");
         table.setPlaceholder(emptyMessage);
@@ -69,7 +69,7 @@ final class VaultView {
         return root;
     }
 
-    /** Размещает название списка и кнопку выхода в верхней строке. */
+    /** Верхняя строка с названием списка и кнопкой выхода из аккаунта. */
     private HBox header() {
         Button signOut = new Button("Выйти из аккаунта");
         signOut.setOnAction(event -> app.signOut());
@@ -79,7 +79,7 @@ final class VaultView {
         return header;
     }
 
-    /** Создаёт панель операций над записями. */
+    /** Добавлять записи и пользоваться поиском можно даже при пустой таблице. */
     private HBox toolbar() {
         Button add = new Button("Добавить");
         add.setMinWidth(Region.USE_PREF_SIZE);
@@ -103,7 +103,7 @@ final class VaultView {
         return space;
     }
 
-    /** Создаёт колонку, отображающую свойство записи в исходном порядке. */
+    /** Отключает сортировку по столбцу, чтобы таблица сохраняла порядок записей из файла. */
     private static TableColumn<Entry, String> column(String title, Function<Entry, String> value, double width) {
         TableColumn<Entry, String> column = new TableColumn<>(title);
         column.setCellValueFactory(cell -> new ReadOnlyStringWrapper(value.apply(cell.getValue())));
@@ -113,7 +113,7 @@ final class VaultView {
         return column;
     }
 
-    /** Активирует кнопку только при наличии выделенной записи. */
+    /** Кнопка доступна, пока в таблице выбрана строка. */
     private Button selectedAction(String label, Consumer<Entry> action) {
         Button button = new Button(label);
         button.setMinWidth(Region.USE_PREF_SIZE);
@@ -123,7 +123,7 @@ final class VaultView {
         return button;
     }
 
-    /** Индекс в полном списке может отличаться от номера строки в результатах поиска. */
+    /** После сохранения снимает фильтр, если он скрывает изменённую или новую запись. */
     private void edit(Entry entry) {
         int index = entry == null ? -1 : session.entries().indexOf(entry);
         dialogs.edit(index, entry, saved -> {
@@ -135,7 +135,7 @@ final class VaultView {
         });
     }
 
-    /** Запрашивает подтверждение и удаляет выделенную запись. */
+    /** После подтверждения удаляет запись по её индексу в полном списке. Номер строки в поиске может отличаться. */
     private void remove(Entry entry) {
         if (!confirmRemoval(entry)) return;
         int index = session.entries().indexOf(entry);
@@ -145,7 +145,7 @@ final class VaultView {
         }, ignored -> refresh(null));
     }
 
-    /** По умолчанию оставляет запись в хранилище при нажатии Enter или Escape. */
+    /** При открытии диалога фокус стоит на «Отмена», чтобы случайное нажатие Enter не удалило запись. */
     private boolean confirmRemoval(Entry entry) {
         ButtonType delete = new ButtonType("Удалить", ButtonBar.ButtonData.OTHER);
         Alert question = VaultApplication.alert(stage, Alert.AlertType.CONFIRMATION, "Удаление записи",

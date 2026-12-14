@@ -22,14 +22,14 @@ import java.security.GeneralSecurityException;
 import java.util.Arrays;
 import java.util.function.Consumer;
 
-/** Показывает формы редактирования, просмотра и проверки полей записи. */
+/** Диалоги одной записи. Пароль можно показать или проверить в зависимости от режима хранения. */
 final class EntryDialog {
     private final VaultApplication app;
     private final Window parent;
     private final VaultStore store;
     private final VaultStore.Session session;
 
-    /** Привязывает диалоги к активному хранилищу и родительскому окну. */
+    /** Диалоги открываются поверх таблицы и работают с тем же аккаунтом. */
     EntryDialog(VaultApplication app, Window parent, VaultStore store, VaultStore.Session session) {
         this.app = app;
         this.parent = parent;
@@ -37,7 +37,7 @@ final class EntryDialog {
         this.session = session;
     }
 
-    /** Вызывает обработчик только после сохранения записи в хранилище. */
+    /** Открывает пустую форму для новой записи или подставляет название и режимы существующей. */
     void edit(int index, Entry entry, Consumer<Entry> onSaved) {
         boolean creating = entry == null;
         TextField title = new TextField(creating ? "" : entry.title());
@@ -60,7 +60,7 @@ final class EntryDialog {
         }
     }
 
-    /** Оставляет форму открытой до успешной записи на диск. */
+    /** Перехватывает нажатие «Сохранить», чтобы JavaFX не закрыла форму до проверки данных. */
     private void configureSave(Dialog<ButtonType> dialog, Runnable onSave) {
         ButtonType save = new ButtonType("Сохранить", ButtonBar.ButtonData.OK_DONE);
         DialogPane pane = dialog.getDialogPane();
@@ -75,7 +75,7 @@ final class EntryDialog {
         });
     }
 
-    /** Передаёт данные формы на сохранение и закрывает окно после записи на диск. */
+    /** Считывает поля в потоке JavaFX и передаёт их на сохранение. При ошибке ввод остаётся в форме. */
     private void save(Dialog<ButtonType> dialog, int index, String title, FieldEditor login,
                       FieldEditor password, Consumer<Entry> onSaved) {
         char[] loginText = login.input.getText().toCharArray();
@@ -95,7 +95,7 @@ final class EntryDialog {
         });
     }
 
-    /** Показывает режимы полей и доступные для них операции. */
+    /** Открывает карточку записи. Оба значения изначально скрыты. */
     void showValues(Entry entry) {
         VBox content = body();
         Dialog<ButtonType> dialog = dialog(entry.title(), content);
@@ -106,14 +106,14 @@ final class EntryDialog {
         dialog.showAndWait();
     }
 
-    /** Создаёт блок просмотра или проверки в зависимости от режима поля. */
+    /** Для обратимого поля предлагает показать текст, для хеша — проверить введённое значение. */
     private VBox valueViewer(DialogPane pane, String name, StoredValue value) {
         Label label = new Label(name + " (" + value.mode() + ")");
         Node controls = value.mode().reversible ? revealControls(pane, value) : verifyControls(pane, value);
         return new VBox(6, label, controls);
     }
 
-    /** Добавляет переключатель видимости для обратимого значения. */
+    /** Повторное нажатие на кнопку убирает раскрытый текст из поля. */
     private HBox revealControls(DialogPane pane, StoredValue value) {
         TextField visible = new TextField();
         visible.setEditable(false);
@@ -130,7 +130,7 @@ final class EntryDialog {
         return fieldRow(visible, toggle);
     }
 
-    /** Раскрывает значение и сообщает об ошибке чтения, если она возникла. */
+    /** Меняет надпись на «Скрыть» только после успешного чтения поля. */
     private void reveal(DialogPane pane, StoredValue value, TextField visible, Button toggle) {
         try {
             visible.setText(session.reveal(value));
@@ -142,7 +142,7 @@ final class EntryDialog {
         }
     }
 
-    /** Создаёт поле проверки хеша и выводит результат рядом с ним. */
+    /** При вводе нового варианта убирает результат предыдущей проверки. */
     private VBox verifyControls(DialogPane pane, StoredValue value) {
         PasswordField input = VaultApplication.passwordField("Введите значение для проверки");
         Button verify = new Button("Проверить");
@@ -154,7 +154,7 @@ final class EntryDialog {
         return new VBox(4, fieldRow(input, verify), result);
     }
 
-    /** Сравнивает хеш введённого значения с сохранённым. */
+    /** Проверяет введённое значение в фоне и показывает результат под полем. */
     private void verify(DialogPane pane, StoredValue value, PasswordField input, Label result) {
         char[] candidate = VaultApplication.takePassword(input);
         app.run(pane, "Проверка хеша", () -> {
@@ -187,14 +187,14 @@ final class EntryDialog {
         return new HBox(8, field, control);
     }
 
-    /** Задаёт поля и интервалы для содержимого диалога. */
+    /** Общие отступы для карточки записи и редактора. */
     private static VBox body(Node... children) {
         VBox box = new VBox(12, children);
         box.setPadding(new Insets(14, 17, 15, 17));
         return box;
     }
 
-    /** Формирует многострочную подсказку формы. */
+    /** Подсказка с переносом строк по ширине диалога. */
     private static Label hint(String text) {
         Label label = new Label(text);
         label.getStyleClass().add("muted");
@@ -202,13 +202,13 @@ final class EntryDialog {
         return label;
     }
 
-    /** Объединяет ввод одного значения и выбор способа его хранения. */
+    /** Строка редактора для логина или пароля с выбором режима хранения. */
     private static final class FieldEditor {
         private final String label;
         private final PasswordField input;
         private final ComboBox<Mode> mode = new ComboBox<>();
 
-        /** Выбирает режим существующего значения или шифр для нового поля. */
+        /** Новое поле по умолчанию использует шифр Фейстеля. При правке сохраняется прежний режим. */
         private FieldEditor(String label, StoredValue previous) {
             this.label = label;
             input = VaultApplication.passwordField(previous == null ? label : "Введите новое значение");
@@ -218,7 +218,7 @@ final class EntryDialog {
             mode.setPrefWidth(190);
         }
 
-        /** Возвращает строку редактора с подписью поля. */
+        /** Размещает подпись над полем ввода и списком режимов. */
         private VBox form() {
             return new VBox(6, new Label(label), fieldRow(input, mode));
         }

@@ -1,6 +1,6 @@
 package ru.course.vault;
 
-/** Перечисляет форматы, в которых может храниться отдельное поле записи. */
+/** Способ хранения логина или пароля внутри зашифрованного файла. */
 enum Mode {
     PLAIN("Открытый текст", true),
     BASE64("Кодирование Base64", true),
@@ -11,13 +11,13 @@ enum Mode {
     final boolean reversible;
     private final String label;
 
-    /** Связывает режим с подписью и возможностью восстановления. */
+    /** Флаг {@code reversible} определяет, какую кнопку увидит пользователь — «Показать» или «Проверить». */
     Mode(String label, boolean reversible) {
         this.label = label;
         this.reversible = reversible;
     }
 
-    /** Возвращает название режима для интерфейса. */
+    /** В таблице и списке режимов используется русская подпись. В файл записывается {@code name()}. */
     @Override
     public String toString() {
         return label;

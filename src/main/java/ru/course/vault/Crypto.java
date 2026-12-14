@@ -11,24 +11,24 @@ import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 
-/** Предоставляет криптографические примитивы на основе Java Cryptography Architecture. */
+/** Ключи для файла и отдельных полей, хеширование и настройка AES-GCM. */
 final class Crypto {
     static final int SALT_SIZE = 16;
     static final int NONCE_SIZE = 12;
     private static final int ITERATIONS = 600_000;
     private static final SecureRandom RANDOM = new SecureRandom();
 
-    /** Запрещает создание экземпляра класса утилит. */
+    /** Все методы статические. Ключи хранит открытая сессия. */
     private Crypto() {}
 
-    /** Возвращает заданное число байтов из криптографического генератора. */
+    /** Заполняет новый массив из {@code size} байт с помощью {@link SecureRandom}. */
     static byte[] random(int size) {
         byte[] bytes = new byte[size];
         RANDOM.nextBytes(bytes);
         return bytes;
     }
 
-    /** Формирует 256-битный результат PBKDF2-HMAC-SHA-256 с солью. */
+    /** Вычисляет 256-битный ключ из пароля и соли за 600 000 итераций PBKDF2-HMAC-SHA-256. */
     static byte[] derive(char[] password, byte[] salt) throws GeneralSecurityException {
         var spec = new PBEKeySpec(password, salt, ITERATIONS, 256);
         try {
@@ -38,24 +38,24 @@ final class Crypto {
         }
     }
 
-    /** Вычисляет дайджест байтов запрошенным алгоритмом JCA. */
+    /** Вычисляет хеш массива байтов. SHA-256 нужен для имени файла, MD5 — для полей записи. */
     static byte[] digest(String algorithm, byte[] value) throws GeneralSecurityException {
         return MessageDigest.getInstance(algorithm).digest(value);
     }
 
-    /** Выводит ключ для одной операции, включая её метку в HMAC. */
+    /** Разные метки {@code purpose} дают отдельные ключи для файла и для шифра Фейстеля. */
     static byte[] subkey(byte[] root, String purpose) throws GeneralSecurityException {
         return mac(root).doFinal(purpose.getBytes(StandardCharsets.US_ASCII));
     }
 
-    /** Инициализирует HMAC-SHA-256 для заданного ключа. */
+    /** Возвращает новый экземпляр HMAC-SHA-256 для работы с заданным ключом. */
     static Mac mac(byte[] key) throws GeneralSecurityException {
         var mac = Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec(key, "HmacSHA256"));
         return mac;
     }
 
-    /** Привязывает шифротекст к заголовку файла и владельцу хранилища через AAD. */
+    /** Настраивает AES-GCM так, чтобы при расшифровке проверялись также заголовок и идентификатор аккаунта. */
     static Cipher vaultCipher(int mode, byte[] key, byte[] nonce, byte[] header, byte[] accountId)
             throws GeneralSecurityException {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");

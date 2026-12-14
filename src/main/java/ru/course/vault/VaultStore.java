@@ -20,7 +20,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 
-/** Управляет файлами аккаунтов. В одном каталоге может работать только один экземпляр приложения. */
+/** Хранилище аккаунтов в одном каталоге. Для каждого логина создаётся отдельный файл. */
 final class VaultStore implements AutoCloseable {
     static final int PASSWORD_LIMIT = 1024;
     static final int TITLE_LIMIT = 120;
@@ -37,7 +37,7 @@ final class VaultStore implements AutoCloseable {
     private final FileLock lock;
     private Session activeSession;
 
-    /** Создаёт каталог и получает эксклюзивную блокировку для приложения. */
+    /** Блокирует каталог до вызова {@link #close()}, чтобы два окна не перезаписали изменения друг друга. */
     VaultStore(Path directory) throws IOException {
         this.directory = directory;
         Files.createDirectories(directory);
@@ -57,7 +57,7 @@ final class VaultStore implements AutoCloseable {
         }
     }
 
-    /** Проверяет учётные данные, создаёт пустое хранилище и открывает сессию. */
+    /** Регистрирует пользователя и сразу открывает его пустое хранилище. Занятый логин отклоняется. */
     synchronized Session register(String login, char[] password) throws IOException, GeneralSecurityException {
         requireOpen();
         String displayName = login.strip();
@@ -81,7 +81,7 @@ final class VaultStore implements AutoCloseable {
         }
     }
 
-    /** Находит файл аккаунта и возвращает сессию после проверки тега AES-GCM. */
+    /** Открывает файл по логину. Если пароль не подошёл, текущая сессия остаётся активной. */
     synchronized Session signIn(String login, char[] password) throws IOException, GeneralSecurityException {
         requireOpen();
         String displayName = login.strip();
@@ -105,7 +105,7 @@ final class VaultStore implements AutoCloseable {
         return session;
     }
 
-    /** Читает файл аккаунта в пределах допустимого размера. */
+    /** Дополнительный байт позволяет обнаружить превышение лимита без чтения всего файла. */
     private byte[] readAccount(byte[] id) throws IOException {
         try (var input = Files.newInputStream(file(id))) {
             return input.readNBytes(FILE_LIMIT + 1);
@@ -114,7 +114,7 @@ final class VaultStore implements AutoCloseable {
         }
     }
 
-    /** Разбирает заголовок и загружает записи при успешной расшифровке. */
+    /** Извлекает соль и nonce из заголовка. Если расшифровка не удалась, стирает ключи новой сессии. */
     private Session unlock(String displayName, byte[] id, byte[] file, char[] password)
             throws IOException, GeneralSecurityException {
         if (file.length < HEADER_SIZE + 16 || file.length > FILE_LIMIT) throw VaultException.damagedFile();
@@ -137,7 +137,7 @@ final class VaultStore implements AutoCloseable {
         }
     }
 
-    /** Проверяет метку AES-GCM до чтения записей и очищает временные данные. */
+    /** Передаёт список в {@link EntryCodec} только после проверки тега AES-GCM. */
     private static void decryptEntries(Session session, byte[] file, byte[] nonce, byte[] header)
             throws GeneralSecurityException, IOException {
         Cipher cipher = Crypto.vaultCipher(Cipher.DECRYPT_MODE, session.vaultKey, nonce, header, session.id);
@@ -149,7 +149,7 @@ final class VaultStore implements AutoCloseable {
         }
     }
 
-    /** Выводит разные ключи для хранилища и полей, шифруемых сетью Фейстеля. */
+    /** Из одного пароля получает два ключа. Один нужен для файла, второй — для полей в режиме Фейстеля. */
     private Session openSession(String login, byte[] id, byte[] salt, char[] password)
             throws GeneralSecurityException {
         byte[] root = Crypto.derive(password, salt);
@@ -163,7 +163,7 @@ final class VaultStore implements AutoCloseable {
 
     /**
      * Сохраняет запись и возвращает её для выделения в таблице.
-     * Индекс −1 означает добавление. При правке пустое поле сохраняет прежнее значение.
+     * Индекс {@code -1} означает добавление. При правке поле можно оставить пустым, если режим не менялся.
      */
     synchronized Entry upsert(Session session, int index, String title, Mode loginMode, char[] login,
                               Mode passwordMode, char[] password) throws IOException, GeneralSecurityException {
@@ -180,7 +180,7 @@ final class VaultStore implements AutoCloseable {
         return saveEntry(session, index, title.strip(), previous, loginMode, login, passwordMode, password);
     }
 
-    /** Старое и новое состояния могут делить одно поле. Очищаем только те байты, которые больше не нужны. */
+    /** После сохранения стирает только заменённые поля. При ошибке очищает новые данные и оставляет старые. */
     private Entry saveEntry(Session session, int index, String title, Entry previous, Mode loginMode, char[] login,
                             Mode passwordMode, char[] password) throws IOException, GeneralSecurityException {
         Entry replacement;
@@ -204,7 +204,7 @@ final class VaultStore implements AutoCloseable {
         return replacement;
     }
 
-    /** Собирает список для записи, сохраняя исходный до завершения операции. */
+    /** Вносит правку в копию списка. При ошибке записи на диск в окне останутся прежние данные. */
     private void commitEntry(Session session, int index, Entry replacement)
             throws IOException, GeneralSecurityException {
         List<Entry> next = new ArrayList<>(session.entries);
@@ -216,7 +216,7 @@ final class VaultStore implements AutoCloseable {
         commit(session, next);
     }
 
-    /** Проверяет наличие нового значения, если поле добавляется или меняет режим. */
+    /** При смене режима нужно заново ввести значение, ведь в старом поле может храниться только хеш. */
     private static void validateValue(String field, char[] value, Mode mode, StoredValue previous) throws IOException {
         if (value.length > PASSWORD_LIMIT) {
             throw new VaultException("В поле «" + field + "» допускается до 1024 символов.");
@@ -226,7 +226,7 @@ final class VaultStore implements AutoCloseable {
         }
     }
 
-    /** Удаляет запись из файла и очищает её значения после успешной записи. */
+    /** Сначала сохраняет список без удалённой записи, затем стирает её логин и пароль из памяти. */
     synchronized void remove(Session session, int index) throws IOException, GeneralSecurityException {
         requireActive(session);
         Entry removed = session.entryAt(index);
@@ -242,7 +242,7 @@ final class VaultStore implements AutoCloseable {
         session.entries = List.copyOf(next);
     }
 
-    /** Шифрует сериализованные записи и сохраняет файл с новым nonce. */
+    /** Для каждого сохранения выбирает новый nonce и записывает его в заголовок рядом с солью. */
     private void write(Session session, List<Entry> entries) throws IOException, GeneralSecurityException {
         byte[] nonce = Crypto.random(Crypto.NONCE_SIZE);
         byte[] header = ByteBuffer.allocate(HEADER_SIZE).putInt(MAGIC).putInt(VERSION)
@@ -268,28 +268,28 @@ final class VaultStore implements AutoCloseable {
         }
     }
 
-    /** Записывает все байты, включая случай частичной записи в канал. */
+    /** Повторяет запись, если канал принял только часть буфера. */
     private static void writeAll(FileChannel channel, byte[] bytes) throws IOException {
         ByteBuffer buffer = ByteBuffer.wrap(bytes);
         while (buffer.hasRemaining()) channel.write(buffer);
     }
 
-    /** Строит имя файла по идентификатору аккаунта. */
+    /** Имя файла состоит из шестнадцатеричной записи идентификатора и расширения {@code .vault}. */
     private Path file(byte[] id) {
         return directory.resolve(HexFormat.of().formatHex(id) + ".vault");
     }
 
-    /** Вычисляет постоянный идентификатор логина без учёта регистра. */
+    /** Приводит логин к нижнему регистру перед хешированием, чтобы {@code Demo} и {@code demo} открывали один файл. */
     private static byte[] accountId(String login) throws GeneralSecurityException {
         return Crypto.digest("SHA-256", login.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8));
     }
 
-    /** После освобождения блокировки каталог может использовать другой процесс. */
+    /** Отклоняет обращения к хранилищу после снятия блокировки каталога. */
     private void requireOpen() {
         if (!lock.isValid()) throw new IllegalStateException("Хранилище закрыто.");
     }
 
-    /** Принимает изменения только от последней активной сессии этого хранилища. */
+    /** Запрещает менять записи из закрытой сессии или сессии другого хранилища. */
     private void requireActive(Session session) {
         requireOpen();
         if (session == null || session != activeSession || session.closed) {
@@ -304,7 +304,7 @@ final class VaultStore implements AutoCloseable {
         lockChannel.close();
     }
 
-    /** Удерживает ключи и список записей одного открытого аккаунта. */
+    /** Ключи и записи пользователя на время работы с аккаунтом. */
     final class Session implements AutoCloseable {
         final String login;
         private final byte[] id;
@@ -314,7 +314,7 @@ final class VaultStore implements AutoCloseable {
         private List<Entry> entries = List.of();
         private boolean closed;
 
-        /** Принимает вычисленные ключи аккаунта и создаёт пустой список записей. */
+        /** Принимает ключи аккаунта. При входе список появится после проверки файла. */
         private Session(String login, byte[] id, byte[] salt, byte[] vaultKey, byte[] feistelKey) {
             this.login = login;
             this.id = id;
@@ -323,12 +323,12 @@ final class VaultStore implements AutoCloseable {
             this.feistelKey = feistelKey;
         }
 
-        /** Возвращает неизменяемый снимок списка. */
+        /** Полный список записей до фильтрации. Изменять его напрямую нельзя. */
         List<Entry> entries() {
             return entries;
         }
 
-        /** Проверяет индекс в полном списке аккаунта. */
+        /** Находит запись по индексу в полном списке, даже если в таблице действует фильтр. */
         private Entry entryAt(int index) throws VaultException {
             if (index < 0 || index >= entries.size()) {
                 throw new VaultException("Запись не найдена. Выберите её в списке заново.");
@@ -336,7 +336,7 @@ final class VaultStore implements AutoCloseable {
             return entries.get(index);
         }
 
-        /** Ищет по названию. Пароли и логины при поиске остаются в формате хранения. */
+        /** Ищет часть названия без учёта регистра. Пустой запрос возвращает все записи в исходном порядке. */
         List<Entry> search(String query) {
             String term = query.strip().toLowerCase(Locale.ROOT);
             if (term.isEmpty()) return entries;
@@ -345,13 +345,13 @@ final class VaultStore implements AutoCloseable {
                     .toList();
         }
 
-        /** Раскрывает обратимое поле, используя ключ этой сессии. */
+        /** Показывает текст обратимого поля, пока сессия открыта. */
         String reveal(StoredValue value) throws GeneralSecurityException {
             if (closed) throw new IllegalStateException("Хранилище закрыто.");
             return value.reveal(feistelKey);
         }
 
-        /** Обнуляет массивы ключей и значений и освобождает список. */
+        /** Стирает ключи, логины и пароли записей. Повторный вызов безопасен. */
         @Override
         public void close() {
             synchronized (VaultStore.this) {

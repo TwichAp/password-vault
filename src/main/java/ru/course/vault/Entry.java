@@ -1,8 +1,8 @@
 package ru.course.vault;
 
-/** Объединяет название записи, логин и пароль. */
+/** Запись в таблице. У логина и пароля могут быть разные режимы хранения. */
 record Entry(String title, StoredValue login, StoredValue password) {
-    /** Обнуляет массивы обоих полей записи. */
+    /** Стирает оба значения, когда запись удалена или сессия закрыта. */
     void clear() {
         login.clear();
         password.clear();

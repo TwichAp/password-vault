@@ -5,15 +5,15 @@ import java.nio.ByteBuffer;
 import java.security.GeneralSecurityException;
 import java.util.Arrays;
 
-/** Реализует учебный восьмираундовый шифр Фейстеля в режиме CBC. */
+/** Учебная сеть Фейстеля для одного поля записи. Блоки по 16 байт связаны в режиме CBC. */
 final class Feistel {
     private static final int BLOCK_SIZE = 16;
     private static final int ROUNDS = 8;
 
-    /** Запрещает создание экземпляра класса утилит. */
+    /** Ключ передаётся при каждом вызове, поэтому отдельный объект шифра не нужен. */
     private Feistel() {}
 
-    /** Дополняет сообщение и шифрует его со случайным вектором инициализации. */
+    /** Шифрует поле и помещает случайный вектор инициализации перед первым блоком. */
     static byte[] encrypt(byte[] input, byte[] key) throws GeneralSecurityException {
         Mac mac = Crypto.mac(key);
         int padding = BLOCK_SIZE - input.length % BLOCK_SIZE;
@@ -42,7 +42,7 @@ final class Feistel {
         return length >= 2 * BLOCK_SIZE && length % BLOCK_SIZE == 0;
     }
 
-    /** Расшифровывает блоки и удаляет проверенное дополнение. */
+    /** Читает вектор инициализации, расшифровывает блоки и убирает дополнение PKCS#7. */
     static byte[] decrypt(byte[] input, byte[] key) throws GeneralSecurityException {
         if (!validLength(input.length)) {
             throw new GeneralSecurityException("Некорректная длина шифротекста Фейстеля.");
@@ -83,7 +83,7 @@ final class Feistel {
         }
     }
 
-    /** Преобразует один блок с прямым или обратным порядком раундов. */
+    /** За восемь раундов преобразует две половины блока. При расшифровке раунды идут в обратном порядке. */
     private static void transform(long left, long right, Mac mac, boolean encrypt, ByteBuffer out) {
         ByteBuffer input = ByteBuffer.allocate(1 + Long.BYTES);
         for (int step = 0; step < ROUNDS; step++) {
