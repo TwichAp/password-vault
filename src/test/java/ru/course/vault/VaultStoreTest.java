@@ -121,6 +121,9 @@ class VaultStoreTest {
             assertThrows(IOException.class, () -> store.register(" DEMO ", ACCOUNT_PASSWORD.toCharArray()));
             assertThrows(IOException.class, () -> store.register("ok-account", "short".toCharArray()));
             assertThrows(IOException.class, () -> store.register("ab", ACCOUNT_PASSWORD.toCharArray()));
+            String invalidLogin = "de\tmo";
+            assertThrows(VaultException.class, () -> store.register(invalidLogin, ACCOUNT_PASSWORD.toCharArray()));
+            assertThrows(VaultException.class, () -> store.signIn(invalidLogin, ACCOUNT_PASSWORD.toCharArray()));
             assertThrows(IOException.class, () -> store.signIn(ACCOUNT, "wrong passphrase".toCharArray()));
             assertThrows(IOException.class, () -> store.signIn("unknown", ACCOUNT_PASSWORD.toCharArray()));
         }

@@ -47,20 +47,20 @@ final class EntryCodec {
         try (var input = new DataInputStream(new ByteArrayInputStream(plaintext))) {
             int count = input.readInt();
             if (count < 0 || count > VaultStore.ENTRY_LIMIT) {
-                throw VaultStore.damaged();
+                throw VaultException.damagedFile();
             }
             for (int i = 0; i < count; i++) {
                 entries.add(readEntry(input));
             }
             if (input.read() != -1) {
-                throw VaultStore.damaged();
+                throw VaultException.damagedFile();
             }
             return List.copyOf(entries);
         } catch (IOException | RuntimeException e) {
             entries.forEach(Entry::clear);
             if (e instanceof EOFException || e instanceof UTFDataFormatException
                     || e instanceof IllegalArgumentException) {
-                throw VaultStore.damaged();
+                throw VaultException.damagedFile();
             }
             throw e;
         }
@@ -70,7 +70,7 @@ final class EntryCodec {
     private static Entry readEntry(DataInputStream input) throws IOException {
         String title = input.readUTF();
         if (title.isBlank() || title.length() > VaultStore.TITLE_LIMIT) {
-            throw VaultStore.damaged();
+            throw VaultException.damagedFile();
         }
         StoredValue login = readValue(input);
         try {
@@ -86,7 +86,7 @@ final class EntryCodec {
         Mode mode = Mode.valueOf(input.readUTF());
         int length = input.readInt();
         if (length > input.available() || !validLength(mode, length)) {
-            throw VaultStore.damaged();
+            throw VaultException.damagedFile();
         }
         return new StoredValue(mode, input.readNBytes(length));
     }

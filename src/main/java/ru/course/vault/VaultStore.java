@@ -61,8 +61,7 @@ final class VaultStore implements AutoCloseable {
     synchronized Session register(String login, char[] password) throws IOException, GeneralSecurityException {
         requireOpen();
         String displayName = login.strip();
-        if (displayName.length() < 3 || displayName.length() > 64
-                || displayName.chars().anyMatch(Character::isISOControl)) {
+        if (!validLogin(displayName)) {
             throw new VaultException("Логин должен содержать от 3 до 64 символов без управляющих знаков.");
         }
         if (password.length < 12 || password.length > PASSWORD_LIMIT) {
@@ -86,12 +85,17 @@ final class VaultStore implements AutoCloseable {
     synchronized Session signIn(String login, char[] password) throws IOException, GeneralSecurityException {
         requireOpen();
         String displayName = login.strip();
-        if (displayName.length() < 3 || displayName.length() > 64
-                || password.length == 0 || password.length > PASSWORD_LIMIT) {
+        if (!validLogin(displayName) || password.length == 0 || password.length > PASSWORD_LIMIT) {
             throw new VaultException(AUTH_ERROR);
         }
         byte[] id = accountId(displayName);
         return activate(unlock(displayName, id, readAccount(id), password));
+    }
+
+    /** Для входа и регистрации действуют одни правила. Пробелы по краям уже убраны. */
+    private static boolean validLogin(String login) {
+        return login.length() >= 3 && login.length() <= 64
+                && login.chars().noneMatch(Character::isISOControl);
     }
 
     /** Закрывает прежнюю сессию только после успешного открытия новой. */
@@ -113,10 +117,10 @@ final class VaultStore implements AutoCloseable {
     /** Разбирает заголовок и загружает записи при успешной расшифровке. */
     private Session unlock(String displayName, byte[] id, byte[] file, char[] password)
             throws IOException, GeneralSecurityException {
-        if (file.length < HEADER_SIZE + 16 || file.length > FILE_LIMIT) throw damaged();
+        if (file.length < HEADER_SIZE + 16 || file.length > FILE_LIMIT) throw VaultException.damagedFile();
         byte[] header = Arrays.copyOf(file, HEADER_SIZE);
         ByteBuffer fields = ByteBuffer.wrap(header);
-        if (fields.getInt() != MAGIC || fields.getInt() != VERSION) throw damaged();
+        if (fields.getInt() != MAGIC || fields.getInt() != VERSION) throw VaultException.damagedFile();
         byte[] salt = new byte[Crypto.SALT_SIZE];
         byte[] nonce = new byte[Crypto.NONCE_SIZE];
         fields.get(salt).get(nonce);
@@ -280,11 +284,6 @@ final class VaultStore implements AutoCloseable {
         return Crypto.digest("SHA-256", login.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8));
     }
 
-    /** Формирует сообщение о повреждённом или неизвестном формате. */
-    static VaultException damaged() {
-        return new VaultException("Файл хранилища повреждён или имеет неподдерживаемый формат.");
-    }
-
     /** После освобождения блокировки каталог может использовать другой процесс. */
     private void requireOpen() {
         if (!lock.isValid()) throw new IllegalStateException("Хранилище закрыто.");
@@ -302,7 +301,6 @@ final class VaultStore implements AutoCloseable {
     @Override
     public synchronized void close() throws IOException {
         if (activeSession != null) activeSession.close();
-        activeSession = null;
         lockChannel.close();
     }
 
